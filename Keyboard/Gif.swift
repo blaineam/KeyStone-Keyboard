@@ -96,9 +96,9 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
     private let consent = UIView()
     private let chips = UIScrollView(), chipStack = UIStackView()
     private let header: UIVisualEffectView = {
-        let fx: UIVisualEffect
-        if #available(iOS 26.0, *) { fx = UIGlassEffect() } else { fx = UIBlurEffect(style: .systemThinMaterial) }
-        let v = UIVisualEffectView(effect: fx); v.clipsToBounds = true; v.layer.cornerRadius = 22; return v
+        // A thick material, not clear glass: clear glass refracts the colourful GIFs underneath and smears the controls.
+        let v = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial)); v.clipsToBounds = true; v.layer.cornerRadius = 22
+        v.contentView.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.55); return v
     }()
     private var chipsHeight: NSLayoutConstraint!
     private var chipsBottom: NSLayoutConstraint?
