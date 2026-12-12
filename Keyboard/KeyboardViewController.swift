@@ -337,7 +337,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         view.backgroundColor = theme.background; extTop.backgroundColor = theme.background; extBottom.backgroundColor = theme.background
         // The system container behind the keyboard (top corners, bottom strip) is coloured too, so the theme reaches the frame.
         var host = view.superview; var depth = 0
-        while let h = host, depth < 8 { h.backgroundColor = theme.background; host = h.superview; depth += 1 }
+        while let h = host, depth < 8 { h.backgroundColor = theme.background; h.clipsToBounds = false; h.layer.masksToBounds = false; host = h.superview; depth += 1 }
         topEdge.isHidden = true            // no edge blur: panels use glass headers instead
         bar.applyTheme()
         topEdge.tint(theme.text)
