@@ -4,6 +4,18 @@ import KeyStoneCore
 
 final class KeyboardRootView: UIInputView, UIInputViewAudioFeedback {
     var enableInputClicksWhenVisible: Bool { true }
+    weak var gridRef: UIView?
+    private var lastStolen = ""
+    /// Diagnostic: a touch that lands over the key grid but is handed to some other view is a lost key. Log what took it.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let v = super.hitTest(point, with: event)
+        if let g = gridRef, event?.type == .touches, g.frame.contains(point), let v, v !== g {
+            let name = String(describing: type(of: v))
+            if name != lastStolen || true { Diag.bump("stolen"); Diag.log("STOLEN by \(name) at y=\(Int(point.y - g.frame.minY))") }
+            lastStolen = name
+        }
+        return v
+    }
 }
 /// A faint light wash and hairline along the top of a themed keyboard so its edge reads as designed, not cut.
 final class TopEdgeView: UIView {
@@ -74,6 +86,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         grid.delegate = self; grid.overlay = overlay
+        (inputView as? KeyboardRootView)?.gridRef = grid
         for v in [bar, grid, overlay] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         overlay.addSubview(grid.popup); overlay.addSubview(grid.alternates)
         grid.popup.isHidden = true; grid.alternates.isHidden = true
