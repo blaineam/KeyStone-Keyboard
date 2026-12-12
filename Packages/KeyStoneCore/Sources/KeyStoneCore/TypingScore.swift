@@ -12,6 +12,8 @@ public struct TypingScore: Codable, Equatable, Sendable {
     public var lastQualifiedDay = ""
     /// Recently typed characters a backspace may count against (older text is not a mistake).
     public var fresh = 0
+    /// Milestones already celebrated today, so each shows once a day.
+    public var celebrated: [Int] = []
 
     public static let qualifyingKeystrokes = 50
     public static let qualifyingAccuracy = 0.9
@@ -26,7 +28,7 @@ public struct TypingScore: Codable, Equatable, Sendable {
 
     private mutating func roll(_ now: Date) {
         let today = Self.dayString(now)
-        if day != today { day = today; typedToday = 0; errorsToday = 0 }
+        if day != today { day = today; typedToday = 0; errorsToday = 0; celebrated = [] }
     }
 
     /// Returns a milestone streak length when this keystroke reaches one.
@@ -40,7 +42,9 @@ public struct TypingScore: Codable, Equatable, Sendable {
             dayStreak = lastQualifiedDay == yesterday ? dayStreak + 1 : 1
             bestDayStreak = max(bestDayStreak, dayStreak); lastQualifiedDay = day
         }
-        return Self.milestones.contains(streak) ? streak : nil
+        guard Self.milestones.contains(streak), !celebrated.contains(streak) else { return nil }
+        celebrated.append(streak)
+        return streak
     }
 
     /// A backspace over something just typed is a mistake. Older text is not.

@@ -155,6 +155,13 @@ private func realEmoji() throws -> EmojiIndex {
         for _ in 0..<110 { if let m = s.typed(now: t0) { hits.append(m) } }
         #expect(hits == [25, 50, 100])
     }
+    @Test func milestoneDoesNotRepeatAfterABreak() {
+        var s = TypingScore(); var hits: [Int] = []
+        for _ in 0..<25 { if let m = s.typed(now: t0) { hits.append(m) } }
+        s.deleted(now: t0)
+        for _ in 0..<25 { if let m = s.typed(now: t0) { hits.append(m) } }
+        #expect(hits == [25])
+    }
     @Test func dayStreakNeedsVolumeAndAccuracyAndConsecutiveDays() {
         var s = TypingScore()
         for _ in 0..<49 { s.typed(now: t0) }
