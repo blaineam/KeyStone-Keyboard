@@ -70,6 +70,6 @@ public struct TypingScore: Codable, Equatable, Sendable {
 
 public extension SharedFlags {
     private static let scoreKey = "typingScore"
-    static func saveScore(_ s: TypingScore) { if let d = try? JSONEncoder().encode(s) { setData(scoreKey, d) } }
+    static func saveScore(_ s: TypingScore) { if let d = try? JSONEncoder().encode(s) { setDataAsync(scoreKey, d) } }
     static func loadScore() -> TypingScore? { getData(scoreKey).flatMap { try? JSONDecoder().decode(TypingScore.self, from: $0) } }
 }

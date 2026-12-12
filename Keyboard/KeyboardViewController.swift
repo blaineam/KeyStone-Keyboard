@@ -13,8 +13,8 @@ final class TopEdgeView: UIView {
     required init?(coder: NSCoder) { fatalError() }
     func tint(_ c: UIColor) {
         let g = layer as! CAGradientLayer
-        g.colors = [c.withAlphaComponent(0.10).cgColor, c.withAlphaComponent(0).cgColor]
-        line.backgroundColor = c.withAlphaComponent(0.18)
+        g.colors = [UIColor.clear.cgColor, UIColor.clear.cgColor]      // no coloured glow: just a faint neutral hairline
+        line.backgroundColor = UIColor.gray.withAlphaComponent(0.25)
     }
     override func layoutSubviews() { super.layoutSubviews(); line.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1 / max(traitCollection.displayScale, 1)) }
 }
@@ -86,6 +86,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         bar.onHandleTap = { [weak self] in guard let self else { return }; self.setNumberRow(visible: !self.settings.numberRowVisible) }
         settings.onChange = { [weak self] in self?.settingsChanged() }
         ProStore.shared.onChange = { [weak self] in self?.settingsChanged() }
+        Diag.startWatchdog()
         ProStore.shared.start()
         for (dir, _) in [(UISwipeGestureRecognizer.Direction.left, 0), (.right, 1)] {
             let g = UISwipeGestureRecognizer(target: self, action: #selector(threeFingerSwipe(_:)))
@@ -114,7 +115,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        SharedFlags.set(SharedFlags.fullAccessKey, hasFullAccess)
+        SharedFlags.setAsync(SharedFlags.fullAccessKey, hasFullAccess)
         let before = ProStore.cachedPro; ProStore.reloadTestOverride(); if before != ProStore.cachedPro { settingsChanged() }
         tailValid = false; refreshAppearance(); refreshReturnKey(); refreshState()
         if hasFullAccess, settings.clipboardAuto { clipboard.capture() }
@@ -162,8 +163,8 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         guard settings.scoreEnabled, Date().timeIntervalSince(lastScoreError) > 0.8 else { return }   // holding delete counts once
         lastScoreError = Date(); score.deleted(); noteScoreChange()
     }
-    private func noteScoreChange() { scoreDirty += 1; if scoreDirty >= 15 { saveScore() } }
-    func saveScore() { scoreDirty = 0; settings.typingScore = score; SharedFlags.saveScore(score) }
+    private func noteScoreChange() { scoreDirty += 1; if scoreDirty >= 40 { saveScore() } }
+    func saveScore() { scoreDirty = 0; let s = score; settings.typingScore = s; SharedFlags.saveScore(s) }
     func resetScore() { score.reset(); saveScore() }
     var currentScore: TypingScore { score }
 
@@ -312,6 +313,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     private func settingsChanged() { refreshAppearance(); rebuildKeys(animated: true); refreshState() }
 
     func setNumberRow(visible: Bool) {
+        let t0 = ProcessInfo.processInfo.systemUptime; defer { Diag.record("numberRow", (ProcessInfo.processInfo.systemUptime - t0) * 1000) }
         guard settings.numberRowMode == .swipe, settings.numberRowVisible != visible else { return }
         settings.numberRowVisible = visible       // remembered for next time
         gridTick()
@@ -732,6 +734,6 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         p.onPro = { [weak self] feature in self?.showProPanel(for: feature) }
         p.onScore = { [weak self] in self?.currentScore ?? TypingScore() }
         p.onEditTheme = { [weak self] in self?.showThemeEditor() }
-        present(p, minHeight: 300)
+        Diag.measure("openSettings") { p.build(); present(p, minHeight: 300) }
     }
 }

@@ -98,7 +98,7 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
         collection.dataSource = self; collection.delegate = self; collection.backgroundColor = .clear; collection.showsHorizontalScrollIndicator = false
         collection.register(GifCell.self, forCellWithReuseIdentifier: "g")
         status.font = .systemFont(ofSize: 11); status.textColor = .secondaryLabel; status.textAlignment = .center
-        status.text = "Tap to insert · hold to copy the GIF · Powered by KLIPY"
+        status.text = "Tap to copy the GIF, then paste · Powered by KLIPY"
         let m = PanelMetrics.inset
         NSLayoutConstraint.activate([
             row.topAnchor.constraint(equalTo: topAnchor, constant: 10), row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: m),
@@ -165,7 +165,7 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
                 let r = q.isEmpty ? try await client.trending() : try await client.search(q)
                 guard let self, !Task.isCancelled else { return }
                 self.items = r; self.collection.reloadData(); self.collection.setContentOffset(.zero, animated: false)
-                self.status.text = r.isEmpty ? "No GIFs found" : "Tap to insert · hold to copy the GIF · Powered by KLIPY"
+                self.status.text = r.isEmpty ? "No GIFs found" : "Tap to copy the GIF, then paste · Powered by KLIPY"
             } catch { if !Task.isCancelled { self?.status.text = "Couldn’t reach KLIPY" } }
         }
     }
@@ -190,26 +190,54 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
         guard loading[key] == nil else { return }
         loading[key] = Task { @MainActor [weak self, weak cell] in
             defer { self?.loading[key] = nil }
-            guard let data = try? await client.data(url), let img = UIImage(data: data) else { return }
+            guard let data = try? await client.data(url) else { return }
+            var img = await Self.decode(data)
+            // A static thumbnail: use the animated GIF itself so the preview plays.
+            if (img?.images?.count ?? 0) < 2, let full = self?.items.first(where: { $0.thumb == url })?.gif, full != url,
+               let fdata = try? await client.data(full), let anim = await Self.decode(fdata) { img = anim }
+            guard let img else { return }
             self?.thumbs.setObject(img, forKey: key)
             if cell?.representedURL == url { cell?.imageView.image = img }
         }
     }
-    /// Keyboards cannot insert images, only text, so a tap inserts the GIF's link (chat apps show it as the GIF).
-    func collectionView(_ cv: UICollectionView, didSelectItemAt ip: IndexPath) {
-        onInsertLink?(items[ip.item].gif)
-        status.text = "Inserted"
-    }
+    /// A keyboard can only insert text, so a tap puts the real GIF on the pasteboard, ready to paste into the message.
+    /// Only if that fails does it fall back to inserting the GIF's link.
+    func collectionView(_ cv: UICollectionView, didSelectItemAt ip: IndexPath) { copyGif(items[ip.item]) }
     private func copyGif(_ item: GifItem) {
-        guard let client else { return }
-        status.text = "Copying…"
+        guard let client else { onInsertLink?(item.gif); status.text = "Inserted link"; return }
+        status.text = "Copying GIF…"
         Task { @MainActor [weak self] in
             do {
                 let data = try await client.data(item.gif)
                 UIPasteboard.general.setData(data, forPasteboardType: "com.compuserve.gif")
-                self?.status.text = "GIF copied — tap the message field, then Paste"
-            } catch { self?.status.text = "Couldn’t copy that GIF" }
+                guard UIPasteboard.general.contains(pasteboardTypes: ["com.compuserve.gif"]) else { throw KlipyError.badResponse }
+                self?.status.text = "GIF copied. Tap the message field, then Paste."
+            } catch {
+                self?.onInsertLink?(item.gif)
+                self?.status.text = "Couldn’t attach it, inserted the link instead"
+            }
         }
+    }
+
+    /// Decodes a GIF into a small animated image (at most 36 frames, 260 px) so previews play without much memory.
+    nonisolated static func decode(_ data: Data) async -> UIImage? {
+        await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            let n = CGImageSourceGetCount(src)
+            guard n > 1 else { return UIImage(data: data) }
+            let step = max(1, Int((Double(n) / 36).rounded(.up)))
+            var frames: [UIImage] = []; var total = 0.0
+            let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 260]
+            for i in stride(from: 0, to: n, by: step) {
+                guard let cg = CGImageSourceCreateThumbnailAtIndex(src, i, opts as CFDictionary) else { continue }
+                frames.append(UIImage(cgImage: cg))
+                let props = CGImageSourceCopyPropertiesAtIndex(src, i, nil) as? [CFString: Any]
+                let gif = props?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+                let d = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double) ?? (gif?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
+                total += max(d, 0.02) * Double(step)
+            }
+            return frames.count > 1 ? UIImage.animatedImage(with: frames, duration: max(total, 0.2)) : frames.first
+        }.value
     }
 }
 

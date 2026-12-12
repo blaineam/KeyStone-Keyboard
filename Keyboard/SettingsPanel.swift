@@ -10,7 +10,10 @@ final class SettingsPanel: UIView {
     var onPro: ((String) -> Void)?
     var onScore: (() -> TypingScore)?
     var onEditTheme: (() -> Void)?
-    var hasFullAccess = false { didSet { rebuild() } }
+    var hasFullAccess = false
+    private var built = false
+    /// Builds the rows once, after the properties above are set.
+    func build() { guard !built else { return }; built = true; rebuild() }
     private let scroll = UIScrollView()
     private let content = UIStackView()
     private let s = Settings.shared
@@ -31,7 +34,6 @@ final class SettingsPanel: UIView {
             content.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: PanelMetrics.inset + 2),
             content.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -(PanelMetrics.inset + 2)),
         ])
-        rebuild()
     }
     required init?(coder: NSCoder) { fatalError() }
 

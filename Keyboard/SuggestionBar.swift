@@ -95,12 +95,14 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         handle.frame = CGRect(x: bounds.midX - 22, y: bounds.maxY - 6, width: 44, height: 4)
-        handleTap.frame = CGRect(x: bounds.midX - 44, y: bounds.maxY - 20, width: 88, height: 20)
+        handleTap.frame = CGRect(x: bounds.midX - 60, y: bounds.maxY - 26, width: 120, height: 34)
         if let c = toolButtons[.clipboard], c.superview != nil {
             let f = c.convert(c.bounds, to: self)
             badge.frame = CGRect(x: f.midX + 6, y: f.midY - 14, width: 8, height: 8)
         }
     }
+    /// The bar's gestures also work in the strip just under it, so the handle is easy to grab.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height + 8).contains(point) }
     func setHandleVisible(_ v: Bool) { handle.isHidden = !v; handleTap.isHidden = !v }
 
     /// A swipe is judged on begin, change and end: a quick flick may only deliver begin and end.

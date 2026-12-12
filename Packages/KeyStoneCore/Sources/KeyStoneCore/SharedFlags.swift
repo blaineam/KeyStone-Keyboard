@@ -8,6 +8,11 @@ public enum SharedFlags {
     private static let service = "com.wemiller.keystone.flags"
 
     public static func set(_ key: String, _ value: Bool) { setData(key, Data([value ? 1 : 0])) }
+    public static func setAsync(_ key: String, _ value: Bool) { setDataAsync(key, Data([value ? 1 : 0])) }
+
+    private static let queue = DispatchQueue(label: "keystone.flags", qos: .utility)
+    /// Writes happen on a background queue: the keychain can take tens of milliseconds and must never block typing.
+    public static func setDataAsync(_ key: String, _ data: Data) { queue.async { setData(key, data) } }
 
     public static func setData(_ key: String, _ data: Data) {
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: key]

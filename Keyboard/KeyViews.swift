@@ -204,9 +204,25 @@ enum Diag {
         if abs(dy) > 0.38 { bump("edgeY") }
         bump("landed")
     }
-    static func reset() { for k in ["sumDx", "sumDy", "sumAbsDy", "edgeY", "landed", "slid", "began", "ended", "cancelled", "typed", "swipes", "swipeTaps", "lag50", "lag150", "lagMaxMs", "tapMsMax"] { d.removeObject(forKey: "diag." + k) } }
+    /// Records the slowest time in milliseconds for a named operation.
+    static func record(_ name: String, _ ms: Double) { if Int(ms) > value("ms." + name) { d.set(Int(ms), forKey: "diag.ms." + name) } }
+    @discardableResult static func measure<T>(_ name: String, _ body: () -> T) -> T {
+        let t0 = ProcessInfo.processInfo.systemUptime; defer { record(name, (ProcessInfo.processInfo.systemUptime - t0) * 1000) }
+        return body()
+    }
+    private static var lastTick = ProcessInfo.processInfo.systemUptime
+    private static var watchdog: Timer?
+    /// A 50 ms timer on the main thread: when it fires late, the main thread was busy.
+    static func startWatchdog() {
+        guard watchdog == nil else { return }
+        lastTick = ProcessInfo.processInfo.systemUptime
+        watchdog = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
+            let now = ProcessInfo.processInfo.systemUptime; record("mainStall", (now - lastTick - 0.05) * 1000); lastTick = now
+        }
+    }
+    static func reset() { for k in ["ms.openSettings", "ms.numberRow", "ms.mainStall", "sumDx", "sumDx", "sumDy", "sumAbsDy", "edgeY", "landed", "slid", "began", "ended", "cancelled", "typed", "swipes", "swipeTaps", "lag50", "lag150", "lagMaxMs", "tapMsMax"] { d.removeObject(forKey: "diag." + k) } }
     static var summary: String {
-        "touches \(value("began")) · taps typed \(value("typed")) · cancelled \(value("cancelled")) · swipes \(value("swipes")) (\(value("swipeTaps")) read as taps)\nlate touches: \(value("lag50")) over 50 ms, \(value("lag150")) over 150 ms, worst \(value("lagMaxMs")) ms\nslowest key handler \(value("tapMsMax")) ms\n"
+        "touches \(value("began")) · taps typed \(value("typed")) · cancelled \(value("cancelled")) · swipes \(value("swipes")) (\(value("swipeTaps")) read as taps)\nlate touches: \(value("lag50")) over 50 ms, \(value("lag150")) over 150 ms, worst \(value("lagMaxMs")) ms\nslowest key handler \(value("tapMsMax")) ms\nopen settings \(value("ms.openSettings")) ms · number row \(value("ms.numberRow")) ms · worst main-thread stall \(value("ms.mainStall")) ms\n"
             + { let n = Swift.max(value("landed"), 1); return "landing: x \(String(format: "%+.2f", Double(value("sumDx")) / Double(n) / 1000)) y \(String(format: "%+.2f", Double(value("sumDy")) / Double(n) / 1000)) of a key (+ is right / low)\n\(value("edgeY") * 100 / n)% near a row edge · \(value("slid")) taps slid to another key" }()
     }
 }
