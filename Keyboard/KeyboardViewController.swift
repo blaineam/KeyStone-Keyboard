@@ -104,7 +104,14 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self, UITraitHorizontalSizeClass.self]) { (vc: KeyboardViewController, _) in vc.rebuildKeys(animated: false) }
         impact.prepare()
-        view.layer.cornerRadius = 16; view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]; view.layer.masksToBounds = true
+        view.layer.masksToBounds = false          // the theme colour may reach past our edges into the system's rounded frame
+        for (v, top) in [(extTop, true), (extBottom, false)] {
+            v.isUserInteractionEnabled = false; v.translatesAutoresizingMaskIntoConstraints = false
+            view.insertSubview(v, at: 0)
+            NSLayoutConstraint.activate([v.leadingAnchor.constraint(equalTo: view.leadingAnchor), v.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                                         v.heightAnchor.constraint(equalToConstant: top ? 60 : 200),
+                                         top ? v.bottomAnchor.constraint(equalTo: view.topAnchor) : v.topAnchor.constraint(equalTo: view.bottomAnchor)])
+        }
         topEdge.isUserInteractionEnabled = false; topEdge.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(topEdge)
         NSLayoutConstraint.activate([topEdge.topAnchor.constraint(equalTo: view.topAnchor), topEdge.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -116,6 +123,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         rebuildKeys(animated: false)
     }
     private let topEdge = TopEdgeView()
+    private let extTop = UIView(), extBottom = UIView()
     /// Another app (or this field) copied something. With auto-save on we read it now; otherwise just flag it.
     private func pasteboardChanged() {
         if hasFullAccess, settings.clipboardAuto, panel == nil { clipboard.capture() }
@@ -326,7 +334,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     }
     private func refreshAppearance() {
         let theme = Theme.current
-        view.backgroundColor = theme.background
+        view.backgroundColor = theme.background; extTop.backgroundColor = theme.background; extBottom.backgroundColor = theme.background
         // The system container behind the keyboard (top corners, bottom strip) is coloured too, so the theme reaches the frame.
         var host = view.superview; var depth = 0
         while let h = host, depth < 8 { h.backgroundColor = theme.background; host = h.superview; depth += 1 }
