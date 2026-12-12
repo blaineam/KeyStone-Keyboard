@@ -192,20 +192,42 @@ protocol KeyGridDelegate: AnyObject {
 }
 
 /// Touch counters, kept so reliability problems can be measured on a real device instead of guessed at.
+/// Touch and timing counters. They live in memory behind a lock (touch handlers must never wait on disk) and are
+/// written to UserDefaults on a background queue a few seconds after they change.
 enum Diag {
     private static let d = UserDefaults.standard
-    static func bump(_ k: String) { d.set(d.integer(forKey: "diag." + k) + 1, forKey: "diag." + k) }
-    static func value(_ k: String) -> Int { d.integer(forKey: "diag." + k) }
-    static func max(_ k: String, _ v: Int) { if v > d.integer(forKey: "diag." + k) { d.set(v, forKey: "diag." + k) } }
+    private static let lock = NSLock()
+    private static var counts: [String: Int] = {
+        var out: [String: Int] = [:]
+        for (k, v) in UserDefaults.standard.dictionaryRepresentation() where k.hasPrefix("diag.") { if let n = v as? Int { out[String(k.dropFirst(5))] = n } }
+        return out
+    }()
+    private static var flushScheduled = false
+    private static let queue = DispatchQueue(label: "keystone.diag", qos: .utility)
+
+    private static func change(_ body: (inout [String: Int]) -> Void) {
+        lock.lock(); body(&counts)
+        let schedule = !flushScheduled; flushScheduled = true
+        lock.unlock()
+        if schedule { queue.asyncAfter(deadline: .now() + 4) { flush() } }
+    }
+    static func flush() {
+        lock.lock(); let snapshot = counts; flushScheduled = false; lock.unlock()
+        for (k, v) in snapshot { d.set(v, forKey: "diag." + k) }
+    }
+    static func bump(_ k: String) { change { $0[k, default: 0] += 1 } }
+    static func value(_ k: String) -> Int { lock.lock(); defer { lock.unlock() }; return counts[k] ?? 0 }
+    static func max(_ k: String, _ v: Int) { change { if v > ($0[k] ?? 0) { $0[k] = v } } }
     /// Running sums of where a finger lands relative to the key it hit, in thousandths of a key.
     static func offset(dx: CGFloat, dy: CGFloat) {
-        d.set(d.integer(forKey: "diag.sumDx") + Int(dx * 1000), forKey: "diag.sumDx"); d.set(d.integer(forKey: "diag.sumDy") + Int(dy * 1000), forKey: "diag.sumDy")
-        d.set(d.integer(forKey: "diag.sumAbsDy") + Int(abs(dy) * 1000), forKey: "diag.sumAbsDy")
-        if abs(dy) > 0.38 { bump("edgeY") }
-        bump("landed")
+        change {
+            $0["sumDx", default: 0] += Int(dx * 1000); $0["sumDy", default: 0] += Int(dy * 1000); $0["sumAbsDy", default: 0] += Int(abs(dy) * 1000)
+            if abs(dy) > 0.38 { $0["edgeY", default: 0] += 1 }
+            $0["landed", default: 0] += 1
+        }
     }
     /// Records the slowest time in milliseconds for a named operation.
-    static func record(_ name: String, _ ms: Double) { if Int(ms) > value("ms." + name) { d.set(Int(ms), forKey: "diag.ms." + name) } }
+    static func record(_ name: String, _ ms: Double) { max("ms." + name, Int(ms)) }
     @discardableResult static func measure<T>(_ name: String, _ body: () -> T) -> T {
         let t0 = ProcessInfo.processInfo.systemUptime; defer { record(name, (ProcessInfo.processInfo.systemUptime - t0) * 1000) }
         return body()
@@ -220,7 +242,8 @@ enum Diag {
             let now = ProcessInfo.processInfo.systemUptime; record("mainStall", (now - lastTick - 0.05) * 1000); lastTick = now
         }
     }
-    static func reset() { for k in ["ms.openSettings", "ms.numberRow", "ms.mainStall", "sumDx", "sumDx", "sumDy", "sumAbsDy", "edgeY", "landed", "slid", "began", "ended", "cancelled", "typed", "swipes", "swipeTaps", "lag50", "lag150", "lagMaxMs", "tapMsMax"] { d.removeObject(forKey: "diag." + k) } }
+    static func reset() { for k in ["ms.openSettings", "ms.numberRow", "ms.mainStall", "sumDx", "sumDx", "sumDy", "sumAbsDy", "edgeY", "landed", "slid", "began", "ended", "cancelled", "typed", "swipes", "swipeTaps", "lag50", "lag150", "lagMaxMs", "tapMsMax"] { d.removeObject(forKey: "diag." + k) }
+        lock.lock(); counts.removeAll(); lock.unlock() }
     static var summary: String {
         "touches \(value("began")) · taps typed \(value("typed")) · cancelled \(value("cancelled")) · swipes \(value("swipes")) (\(value("swipeTaps")) read as taps)\nlate touches: \(value("lag50")) over 50 ms, \(value("lag150")) over 150 ms, worst \(value("lagMaxMs")) ms\nslowest key handler \(value("tapMsMax")) ms\nopen settings \(value("ms.openSettings")) ms · number row \(value("ms.numberRow")) ms · worst main-thread stall \(value("ms.mainStall")) ms\n"
             + { let n = Swift.max(value("landed"), 1); return "landing: x \(String(format: "%+.2f", Double(value("sumDx")) / Double(n) / 1000)) y \(String(format: "%+.2f", Double(value("sumDy")) / Double(n) / 1000)) of a key (+ is right / low)\n\(value("edgeY") * 100 / n)% near a row edge · \(value("slid")) taps slid to another key" }()

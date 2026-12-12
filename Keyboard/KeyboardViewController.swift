@@ -166,11 +166,19 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         lastScoreError = Date(); score.deleted(); noteScoreChange()
     }
     private func noteScoreChange() { scoreDirty += 1; if scoreDirty >= 40 { saveScore() } }
-    func saveScore() { scoreDirty = 0; let s = score; settings.typingScore = s; SharedFlags.saveScore(s) }
+    func saveScore() { scoreDirty = 0; let s = score; ioQueue.async { Settings.shared.typingScore = s; SharedFlags.saveScore(s); Diag.flush() } }
     func resetScore() { score.reset(); saveScore() }
     var currentScore: TypingScore { score }
 
-    func saveLearning() { if let e = engine { e.user.save(to: userLexiconURL); learnedSinceSave = 0 } }
+    /// Snapshots the learned words under the lock, then writes the file on a background queue.
+    func saveLearning() {
+        guard let e = engine else { return }
+        engineLock.lock(); let snapshot = e.user; engineLock.unlock()
+        learnedSinceSave = 0
+        let url = userLexiconURL
+        ioQueue.async { snapshot.save(to: url) }
+    }
+    private let ioQueue = DispatchQueue(label: "keystone.io", qos: .utility)
     func resetLearning() { engine?.user = UserLexicon(); try? FileManager.default.removeItem(at: userLexiconURL) }
 
     // MARK: Layout
