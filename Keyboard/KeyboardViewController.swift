@@ -2,6 +2,14 @@
 import UIKit
 import KeyStoneCore
 
+/// Diagnostic only: sees every touch that reaches the keyboard before any view does, and changes nothing.
+final class TouchSpy: UIGestureRecognizer {
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        for t in touches { Diag.bump("rawBegan"); let p = t.location(in: view); Diag.log("raw \(Int(p.x)),\(Int(p.y))") }
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+}
 final class KeyboardRootView: UIInputView, UIInputViewAudioFeedback {
     var enableInputClicksWhenVisible: Bool { true }
     weak var gridRef: UIView?
@@ -87,6 +95,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         super.viewDidLoad()
         grid.delegate = self; grid.overlay = overlay
         (inputView as? KeyboardRootView)?.gridRef = grid
+        let spy = TouchSpy(); spy.cancelsTouchesInView = false; spy.delaysTouchesBegan = false; spy.delaysTouchesEnded = false; view.addGestureRecognizer(spy)
         for v in [bar, grid, overlay] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         overlay.addSubview(grid.popup); overlay.addSubview(grid.alternates)
         grid.popup.isHidden = true; grid.alternates.isHidden = true
