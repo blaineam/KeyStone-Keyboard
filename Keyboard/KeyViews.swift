@@ -1,0 +1,473 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+import UIKit
+import KeyStoneCore
+
+enum Page { case letters, numbers, symbols, developer }
+enum ShiftState { case off, once, caps }
+enum KeyKind: Equatable { case char(String), shift, delete, page(Page), space, returnKey, globe, emoji, tab }
+
+struct KeySpec {
+    var kind: KeyKind
+    var units: CGFloat
+    var accent = false
+    var role: KeyRole {
+        if accent { return .accent }
+        switch kind { case .char, .space: return .letter; default: return .function }
+    }
+}
+
+// MARK: - A key
+
+final class KeyView: UIView {
+    var spec: KeySpec
+    private(set) var text: String
+    private let face = UIView()
+    private let label = UILabel()
+    private let icon = UIImageView()
+    var twoTone = true { didSet { refreshColors() } }
+    var shiftState: ShiftState = .off { didSet { refreshIcon() } }
+    var pressed = false { didSet { refreshColors() } }
+
+    init(spec: KeySpec, text: String) {
+        self.spec = spec; self.text = text
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        face.layer.cornerRadius = 6
+        face.layer.shadowColor = UIColor.black.cgColor
+        face.layer.shadowOffset = CGSize(width: 0, height: 1); face.layer.shadowRadius = 0
+        addSubview(face)
+        label.textAlignment = .center; label.adjustsFontSizeToFitWidth = true; label.minimumScaleFactor = 0.6
+        icon.contentMode = .scaleAspectFit
+        addSubview(label); addSubview(icon)
+        configureContent()
+        refreshColors()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (key: KeyView, _) in key.refreshColors() }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func configureContent() {
+        icon.isHidden = true; label.isHidden = false
+        let weight = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
+        switch spec.kind {
+        case .char:
+            label.text = text; label.font = .systemFont(ofSize: text.count > 1 ? 18 : 24)
+        case .space:
+            label.text = text.isEmpty ? "space" : text; label.font = .systemFont(ofSize: 16)
+            label.textColor = .label
+        case .page:
+            label.text = text; label.font = .systemFont(ofSize: 17)
+        case .returnKey:
+            label.text = text; label.font = .systemFont(ofSize: 16, weight: spec.accent ? .semibold : .regular)
+            if text.isEmpty { setIcon("return", weight) }
+        case .shift: setIcon("shift", weight); refreshIcon()
+        case .delete: setIcon("delete.left", weight)
+        case .globe: setIcon("globe", weight)
+        case .emoji: setIcon("face.smiling", weight)
+        case .tab: setIcon("arrow.right.to.line", weight)
+        }
+    }
+    private func setIcon(_ name: String, _ cfg: UIImage.SymbolConfiguration) {
+        label.isHidden = true; icon.isHidden = false
+        icon.image = UIImage(systemName: name, withConfiguration: cfg)
+    }
+    private func refreshIcon() {
+        guard case .shift = spec.kind else { return }
+        let cfg = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
+        icon.image = UIImage(systemName: shiftState == .caps ? "capslock.fill" : (shiftState == .once ? "shift.fill" : "shift"), withConfiguration: cfg)
+    }
+    func setText(_ t: String) { text = t; if case .char = spec.kind { label.text = t } }
+
+    private func refreshColors() {
+        let dark = traitCollection.userInterfaceStyle == .dark
+        face.backgroundColor = Theme.fill(spec.role, pressed: pressed, dark: dark, twoTone: twoTone)
+        let fg = Theme.text(spec.role, dark: dark)
+        label.textColor = fg; icon.tintColor = fg
+        face.layer.shadowOpacity = dark ? 0.5 : 0.3
+    }
+
+    var faceFrame: CGRect { bounds.insetBy(dx: 3, dy: 5) }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        face.frame = faceFrame
+        label.frame = faceFrame.insetBy(dx: 2, dy: 0); icon.frame = faceFrame.insetBy(dx: 4, dy: 8)
+        face.layer.shadowPath = UIBezierPath(roundedRect: face.bounds, cornerRadius: 6).cgPath
+    }
+}
+
+// MARK: - Popups
+
+/// The enlarged preview that appears above a pressed letter key.
+final class KeyPopup: UIView {
+    private let shape = CAShapeLayer()
+    private let label = UILabel()
+    override init(frame: CGRect) {
+        super.init(frame: frame); isUserInteractionEnabled = false
+        shape.shadowColor = UIColor.black.cgColor; shape.shadowOpacity = 0.35; shape.shadowRadius = 4; shape.shadowOffset = CGSize(width: 0, height: 1)
+        layer.addSublayer(shape)
+        label.textAlignment = .center; label.font = .systemFont(ofSize: 38)
+        addSubview(label)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// `key` is the key's face rect in this view's coordinates (this view fills the keyboard).
+    func present(_ text: String, over key: CGRect, dark: Bool) {
+        let bubbleW = key.width * 1.5, bubbleH = key.height * 1.35
+        var bubble = CGRect(x: key.midX - bubbleW / 2, y: key.minY - bubbleH - 6, width: bubbleW, height: bubbleH)
+        bubble.origin.x = min(max(bubble.origin.x, 2), bounds.width - bubbleW - 2)
+        bubble.origin.y = max(bubble.origin.y, 0)
+        let path = UIBezierPath(roundedRect: bubble, cornerRadius: 10)
+        let neckTop = bubble.maxY - 10
+        let neck = CGRect(x: max(key.minX, bubble.minX + 4), y: neckTop, width: min(key.width, bubble.width - 8), height: key.minY - neckTop + 8)
+        path.append(UIBezierPath(rect: neck))
+        path.append(UIBezierPath(roundedRect: key, cornerRadius: 6))
+        shape.path = path.cgPath; shape.fillColor = Theme.popupFill(dark: dark).cgColor
+        label.text = text; label.textColor = Theme.popupText(dark: dark)
+        label.frame = bubble; isHidden = false
+    }
+    func dismiss() { isHidden = true }
+}
+
+/// The accent / alternate-character strip shown on long press.
+final class AlternatesView: UIView {
+    private var labels: [UILabel] = []
+    private(set) var items: [String] = []
+    private(set) var selected = 0
+    private let background = UIView()
+    private let cell: CGFloat = 38
+
+    override init(frame: CGRect) {
+        super.init(frame: frame); isUserInteractionEnabled = false
+        background.layer.cornerRadius = 10
+        background.layer.shadowColor = UIColor.black.cgColor; background.layer.shadowOpacity = 0.35
+        background.layer.shadowRadius = 4; background.layer.shadowOffset = CGSize(width: 0, height: 1)
+        addSubview(background)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func present(_ items: [String], over key: CGRect, dark: Bool) {
+        labels.forEach { $0.removeFromSuperview() }; labels = []
+        self.items = items
+        let w = cell * CGFloat(items.count) + 8, h: CGFloat = 52
+        var x = key.midX - cell / 2 - 4
+        x = min(max(x, 2), bounds.width - w - 2)
+        let frame = CGRect(x: x, y: max(key.minY - h - 6, 0), width: w, height: h)
+        background.frame = frame; background.backgroundColor = Theme.popupFill(dark: dark)
+        for (i, s) in items.enumerated() {
+            let l = UILabel(frame: CGRect(x: frame.minX + 4 + CGFloat(i) * cell, y: frame.minY + 4, width: cell, height: h - 8))
+            l.text = s; l.textAlignment = .center; l.font = .systemFont(ofSize: 26); l.layer.cornerRadius = 7; l.clipsToBounds = true
+            addSubview(l); labels.append(l)
+        }
+        isHidden = false
+        // Start on the entry closest to the key so a straight slide up and sideways feels natural.
+        select(at: min(max(Int((key.midX - frame.minX - 4) / cell), 0), items.count - 1), dark: dark)
+    }
+    func select(atX x: CGFloat, dark: Bool) {
+        let i = min(max(Int((x - background.frame.minX - 4) / cell), 0), items.count - 1)
+        select(at: i, dark: dark)
+    }
+    private func select(at i: Int, dark: Bool) {
+        selected = i
+        for (j, l) in labels.enumerated() {
+            l.backgroundColor = j == i ? Theme.accent : .clear
+            l.textColor = j == i ? .white : Theme.popupText(dark: dark)
+        }
+    }
+    func dismiss() { isHidden = true }
+}
+
+// MARK: - Grid + touch handling
+
+@MainActor
+protocol KeyGridDelegate: AnyObject {
+    var swipeTypingEnabled: Bool { get }
+    func gridTick()
+    func gridTap(_ spec: KeySpec, text: String)
+    func gridDelete()                       // one character (also repeats)
+    func gridDeleteWord()
+    func gridDeleteSentence()
+    func gridMoveCursor(by: Int)
+    func gridSwipe(unitPath: [CGPoint])
+    func gridAlternates(for text: String) -> [String]
+    func gridGlobe(view: UIView, event: UIEvent?)
+}
+
+/// Touch counters, kept so reliability problems can be measured on a real device instead of guessed at.
+enum Diag {
+    private static let d = UserDefaults.standard
+    static func bump(_ k: String) { d.set(d.integer(forKey: "diag." + k) + 1, forKey: "diag." + k) }
+    static func value(_ k: String) -> Int { d.integer(forKey: "diag." + k) }
+    static func max(_ k: String, _ v: Int) { if v > d.integer(forKey: "diag." + k) { d.set(v, forKey: "diag." + k) } }
+    /// Running sums of where a finger lands relative to the key it hit, in thousandths of a key.
+    static func offset(dx: CGFloat, dy: CGFloat) {
+        d.set(d.integer(forKey: "diag.sumDx") + Int(dx * 1000), forKey: "diag.sumDx"); d.set(d.integer(forKey: "diag.sumDy") + Int(dy * 1000), forKey: "diag.sumDy")
+        d.set(d.integer(forKey: "diag.sumAbsDy") + Int(abs(dy) * 1000), forKey: "diag.sumAbsDy")
+        if abs(dy) > 0.38 { bump("edgeY") }
+        bump("landed")
+    }
+    static func reset() { for k in ["sumDx", "sumDy", "sumAbsDy", "edgeY", "landed", "slid", "began", "ended", "cancelled", "typed", "swipes", "swipeTaps", "lag50", "lag150", "lagMaxMs", "tapMsMax"] { d.removeObject(forKey: "diag." + k) } }
+    static var summary: String {
+        "touches \(value("began")) · taps typed \(value("typed")) · cancelled \(value("cancelled")) · swipes \(value("swipes")) (\(value("swipeTaps")) read as taps)\nlate touches: \(value("lag50")) over 50 ms, \(value("lag150")) over 150 ms, worst \(value("lagMaxMs")) ms\nslowest key handler \(value("tapMsMax")) ms\n"
+            + { let n = Swift.max(value("landed"), 1); return "landing: x \(String(format: "%+.2f", Double(value("sumDx")) / Double(n) / 1000)) y \(String(format: "%+.2f", Double(value("sumDy")) / Double(n) / 1000)) of a key (+ is right / low)\n\(value("edgeY") * 100 / n)% near a row edge · \(value("slid")) taps slid to another key" }()
+    }
+}
+
+final class KeyGrid: UIView {
+    weak var delegate: KeyGridDelegate?
+    var overlay: UIView?                    // full-keyboard view that hosts popups and the swipe trail
+    let popup = KeyPopup(); let alternates = AlternatesView()
+    private let trail = CAShapeLayer()
+    private(set) var rows: [(indent: CGFloat, keys: [KeyView])] = []
+    var letterRowOffset = 0                 // index of the qwerty row (1 when the number row is showing)
+    var rowHeight: CGFloat = 54 { didSet { setNeedsLayout() } }
+
+    private enum Mode { case pressed, swipe, alternates, cursor, deleteSwipe }
+    private final class Track {
+        var key: KeyView; let start: CGPoint; var path: [CGPoint]; var mode: Mode = .pressed
+        var longPress: Task<Void, Never>?; var repeater: Task<Void, Never>?
+        var cursorAnchor: CGFloat; var deleteAnchor: CGFloat; var startedOnLetter = true
+        let t0: TimeInterval
+        init(key: KeyView, at p: CGPoint, time: TimeInterval) { self.key = key; start = p; t0 = time; path = [p]; cursorAnchor = p.x; deleteAnchor = p.x }
+    }
+    private var tracks: [UITouch: Track] = [:]
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isMultipleTouchEnabled = true
+        trail.fillColor = nil
+        trail.lineWidth = 9; trail.lineCap = .round; trail.lineJoin = .round
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    var dark: Bool { traitCollection.userInterfaceStyle == .dark }
+
+    func setRows(_ new: [(indent: CGFloat, keys: [KeyView])]) {
+        rows.forEach { $0.keys.forEach { $0.removeFromSuperview() } }
+        rows = new
+        rows.forEach { $0.keys.forEach { addSubview($0) } }
+        setNeedsLayout()
+    }
+
+    /// Slides the digit row in or out above the letters without touching any other key.
+    func setNumberRow(_ keys: [KeyView], visible: Bool, animated: Bool) {
+        let unit = bounds.width / 10
+        if visible {
+            var x: CGFloat = 0
+            for k in keys { k.frame = CGRect(x: x, y: -rowHeight, width: k.spec.units * unit, height: rowHeight); k.alpha = 0; addSubview(k); x += k.spec.units * unit }
+            rows.insert((0, keys), at: 0)
+            let go = { self.applyFrames(); keys.forEach { $0.alpha = 1 } }
+            animated ? UIView.animate(withDuration: 0.22, delay: 0, options: .curveEaseOut, animations: go) : go()
+        } else {
+            guard let first = rows.first else { return }
+            rows.removeFirst()
+            let go = { self.applyFrames(); first.keys.forEach { $0.alpha = 0; $0.frame = $0.frame.offsetBy(dx: 0, dy: -self.rowHeight) } }
+            if animated { UIView.animate(withDuration: 0.22, delay: 0, options: .curveEaseOut, animations: go) { _ in first.keys.forEach { $0.removeFromSuperview() } } }
+            else { go(); first.keys.forEach { $0.removeFromSuperview() } }
+        }
+    }
+
+    override func layoutSubviews() { super.layoutSubviews(); applyFrames() }
+    private func applyFrames() {
+        guard !rows.isEmpty else { return }
+        let unit = bounds.width / 10
+        for (r, row) in rows.enumerated() {
+            var x = row.indent * unit
+            for key in row.keys {
+                key.frame = CGRect(x: x, y: CGFloat(r) * rowHeight, width: key.spec.units * unit, height: rowHeight)
+                x += key.spec.units * unit
+            }
+        }
+    }
+
+    /// Hit test like the stock keyboard: pick the row by y, then the key by x. The first and last key in a
+    /// row own everything out to the screen edge, and touches just above/below the grid snap to the nearest row.
+    private func keyAt(_ p: CGPoint) -> KeyView? {
+        guard !rows.isEmpty, rowHeight > 0 else { return nil }
+        let r = min(max(Int(p.y / rowHeight), 0), rows.count - 1)
+        let keys = rows[r].keys
+        guard let first = keys.first, let last = keys.last else { return nil }
+        if p.x <= first.frame.minX { return first }
+        if p.x >= last.frame.maxX { return last }
+        return keys.first { p.x >= $0.frame.minX && p.x < $0.frame.maxX } ?? last
+    }
+
+    /// Converts a grid point to the decoder's unit space (qwerty row 0 at y 0..1, x in key widths).
+    func unitPoint(_ p: CGPoint) -> CGPoint {
+        CGPoint(x: p.x / (bounds.width / 10), y: p.y / rowHeight - CGFloat(letterRowOffset))
+    }
+
+    private func overlayRect(of key: KeyView) -> CGRect {
+        let o = overlay ?? self
+        return key.superview!.convert(key.faceFrame.offsetBy(dx: key.frame.minX, dy: key.frame.minY), to: o)
+    }
+
+    // MARK: Touches
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for t in touches {
+            let p = t.location(in: self)
+            Diag.bump("began")
+            let late = Int((ProcessInfo.processInfo.systemUptime - t.timestamp) * 1000)
+            if late > 50 { Diag.bump("lag50") }; if late > 150 { Diag.bump("lag150") }; Diag.max("lagMaxMs", late)
+            guard let key = keyAt(p) else { continue }
+            if case .char = key.spec.kind { Diag.offset(dx: (p.x - key.frame.midX) / max(key.frame.width, 1), dy: (p.y - key.frame.midY) / max(rowHeight, 1)) }
+            let track = Track(key: key, at: p, time: t.timestamp); tracks[t] = track
+            key.pressed = true
+            delegate?.gridTick()
+            switch key.spec.kind {
+            case .char(let s):
+                showPopup(for: key, text: key.text)
+                let alts = delegate?.gridAlternates(for: s) ?? []
+                if !alts.isEmpty {
+                    track.longPress = Task { @MainActor [weak self, weak track] in
+                        try? await Task.sleep(for: .milliseconds(380))
+                        guard let self, let track, !Task.isCancelled, track.mode == .pressed else { return }
+                        track.mode = .alternates
+                        self.popup.dismiss(); self.alternates.frame = (self.overlay ?? self).bounds
+                        self.alternates.present(alts, over: self.overlayRect(of: track.key), dark: self.dark)
+                        self.delegate?.gridTick()
+                    }
+                }
+            case .delete:
+                delegate?.gridDelete()
+                track.repeater = Task { @MainActor [weak self, weak track] in
+                    try? await Task.sleep(for: .milliseconds(420))
+                    // The longer it is held the bigger the bite: characters, then words, then sentences.
+                    var n = 0
+                    while let self, let track, !Task.isCancelled, track.mode == .pressed {
+                        if n > 26 { self.delegate?.gridDeleteSentence() } else if n > 12 { self.delegate?.gridDeleteWord() } else { self.delegate?.gridDelete() }
+                        n += 1
+                        try? await Task.sleep(for: .milliseconds(n > 26 ? 260 : (n > 12 ? 150 : 70)))
+                    }
+                }
+            case .space:
+                track.longPress = Task { @MainActor [weak track] in
+                    try? await Task.sleep(for: .milliseconds(520))
+                    guard let track, !Task.isCancelled, track.mode == .pressed else { return }
+                    track.mode = .cursor
+                }
+            case .globe:
+                delegate?.gridGlobe(view: key, event: event)
+            default: break
+            }
+        }
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for t in touches {
+            guard let track = tracks[t] else { continue }
+            let p = t.location(in: self)
+            track.path.append(p)
+            switch track.mode {
+            case .pressed:
+                let dist = hypot(p.x - track.start.x, p.y - track.start.y)
+                switch track.key.spec.kind {
+                case .char(let s):
+                    if dist > 52, delegate?.swipeTypingEnabled == true, s.count == 1, s.first!.isLetter, track.startedOnLetter {
+                        track.longPress?.cancel(); track.mode = .swipe
+                        track.key.pressed = false; popup.dismiss(); beginTrail(with: track.path)
+                    } else if let k = keyAt(p), k !== track.key, case .char = k.spec.kind {
+                        // Slide to a neighbour: the key under the finger when it lifts is the one that types.
+                        track.longPress?.cancel()
+                        Diag.bump("slid")
+                        track.key.pressed = false; k.pressed = true; track.key = k; showPopup(for: k, text: k.text)
+                        delegate?.gridTick()
+                    }
+                case .space:
+                    // Lazy on purpose: a quick tap that drifts sideways must still type a space. Cursor mode needs a real drag after a pause.
+                    if abs(p.x - track.start.x) > 30, t.timestamp - track.t0 > 0.22 { track.longPress?.cancel(); track.mode = .cursor; track.cursorAnchor = p.x }
+                case .delete:
+                    if p.x < track.start.x - 28 { track.repeater?.cancel(); track.mode = .deleteSwipe; track.deleteAnchor = p.x }
+                default: break
+                }
+            case .swipe: extendTrail(p)
+            case .alternates: alternates.select(atX: (overlay != nil ? convert(p, to: overlay) : p).x, dark: dark)
+            case .cursor:
+                let step: CGFloat = 9
+                let n = Int((p.x - track.cursorAnchor) / step)
+                if n != 0 { delegate?.gridMoveCursor(by: n); track.cursorAnchor += CGFloat(n) * step }
+            case .deleteSwipe:
+                if track.deleteAnchor - p.x > 38 { delegate?.gridDeleteWord(); track.deleteAnchor = p.x }
+            }
+        }
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for t in touches {
+            guard let track = tracks.removeValue(forKey: t) else { continue }
+            Diag.bump("ended")
+            track.longPress?.cancel(); track.repeater?.cancel()
+            track.key.pressed = false
+            switch track.mode {
+            case .pressed:
+                popup.dismiss()
+                commitTap(track)
+            case .swipe:
+                endTrail()
+                Diag.bump("swipes")
+                // A short or abandoned swipe is a tap on the key where the finger lifted, never a lost key.
+                var length: CGFloat = 0
+                for (a, b) in zip(track.path, track.path.dropFirst()) { length += hypot(b.x - a.x, b.y - a.y) }
+                if track.path.count > 3, length > 110 { delegate?.gridSwipe(unitPath: track.path.map(unitPoint)) }
+                else if let end = track.path.last, let k = keyAt(end), case .char = k.spec.kind { Diag.bump("swipeTaps"); delegate?.gridTap(k.spec, text: k.text) }
+            case .alternates:
+                let alt = alternates.items[safe: alternates.selected] ?? track.key.text
+                alternates.dismiss()
+                delegate?.gridTap(KeySpec(kind: .char(alt), units: 1), text: alt)
+            case .cursor, .deleteSwipe: break
+            }
+        }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for t in touches {
+            guard let track = tracks.removeValue(forKey: t) else { continue }
+            Diag.bump("cancelled")
+            track.longPress?.cancel(); track.repeater?.cancel(); track.key.pressed = false
+            // iOS cancelled the touch (a system gesture or a stall). The finger meant to type, so still type.
+            if track.mode == .pressed { commitTap(track) }
+        }
+        popup.dismiss(); alternates.dismiss(); endTrail()
+    }
+
+    private func commitTap(_ track: Track) {
+        let k = track.key
+        switch k.spec.kind {
+        case .delete, .globe: break                       // handled on touch down
+        default:
+            let t0 = ProcessInfo.processInfo.systemUptime
+            Diag.bump("typed")
+            delegate?.gridTap(k.spec, text: k.text)
+            Diag.max("tapMsMax", Int((ProcessInfo.processInfo.systemUptime - t0) * 1000))
+        }
+    }
+
+    // MARK: Popup + trail
+
+    private func showPopup(for key: KeyView, text: String) {
+        guard case .char = key.spec.kind else { return }
+        let o = overlay ?? self
+        popup.frame = o.bounds
+        popup.present(text, over: overlayRect(of: key), dark: dark)
+    }
+    private func beginTrail(with pts: [CGPoint]) {
+        guard let o = overlay else { return }
+        trail.strokeColor = Theme.accent.withAlphaComponent(0.6).cgColor
+        trail.removeAllAnimations(); trail.opacity = 1
+        if trail.superlayer == nil { o.layer.addSublayer(trail) }
+        trail.frame = o.bounds
+        trailPath = UIBezierPath(); trailPath.move(to: convert(pts[0], to: o))
+        for p in pts.dropFirst() { trailPath.addLine(to: convert(p, to: o)) }
+        trail.path = trailPath.cgPath
+    }
+    private var trailPath = UIBezierPath()
+    private func extendTrail(_ p: CGPoint) {
+        guard let o = overlay else { return }
+        trailPath.addLine(to: convert(p, to: o)); trail.path = trailPath.cgPath
+    }
+    private func endTrail() {
+        let fade = CABasicAnimation(keyPath: "opacity"); fade.fromValue = 1; fade.toValue = 0; fade.duration = 0.3
+        trail.opacity = 0; trail.add(fade, forKey: "fade")
+    }
+}
+
+extension Array { subscript(safe i: Int) -> Element? { indices.contains(i) ? self[i] : nil } }

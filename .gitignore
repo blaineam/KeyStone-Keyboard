@@ -1,0 +1,11 @@
+.secrets/
+App/Generated/
+Keyboard/Generated/
+.build/
+*.xcodeproj
+build/
+build-device/
+.DS_Store
+appstore-metadata.md
+docs/PLAN.md
+docs/LISTING.md
