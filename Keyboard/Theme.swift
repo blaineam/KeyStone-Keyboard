@@ -34,7 +34,18 @@ enum Theme {
         if id == "custom", let c = Settings.shared.customTheme { return c.keyTheme }
         return builtIn.first { $0.id == id } ?? builtIn[0]
     }
-    static var accent: UIColor { (ProStore.cachedPro ? Settings.shared.accentHex.map(CustomTheme.color) : nil) ?? current.accent }
+    /// A custom theme's own accent wins; for the other themes the Pro accent swatch (if set) overrides the theme's.
+    static var accent: UIColor {
+        if current.id == "custom" { return current.accent }
+        return (ProStore.cachedPro ? Settings.shared.accentHex.map(CustomTheme.color) : nil) ?? current.accent
+    }
+    /// Toolbar and panel glyphs: readable on whatever background the theme has, regardless of the system light/dark setting.
+    static var iconColor: UIColor {
+        let t = current
+        guard t.id != "system", let bg = t.background else { return .label }
+        return CustomTheme.luminance(bg) < 0.45 ? UIColor(white: 0.96, alpha: 1) : UIColor(white: 0.12, alpha: 1)
+    }
+    static var secondaryIconColor: UIColor { current.id == "system" ? .secondaryLabel : iconColor.withAlphaComponent(0.65) }
     /// How see-through letter and function keys are (Pro only).
     static var keyAlpha: CGFloat { ProStore.cachedPro ? CGFloat(1 - min(max(Settings.shared.keyClear, 0), 0.7)) : 1 }
 
@@ -62,7 +73,7 @@ enum Theme {
     }
     static func text(_ role: KeyRole, dark: Bool) -> UIColor {
         let t = current
-        if role == .accent { return .white }
+        if role == .accent { return CustomTheme.luminance(accent) > 0.6 ? UIColor(white: 0.1, alpha: 1) : .white }
         if t.id == "system" { return dark ? .white : .black }
         // Function keys sit on the darker fill; keep their glyphs readable on every theme.
         if role == .function, t.id == "contrast" { return .white }
@@ -91,10 +102,32 @@ struct CustomTheme: Codable, Equatable {
         a.getRed(&ar, green: &ag, blue: &ab, alpha: &x); b.getRed(&br, green: &bg, blue: &bb, alpha: &x)
         return UIColor(red: ar + (br - ar) * t, green: ag + (bg - ag) * t, blue: ab + (bb - ab) * t, alpha: 1)
     }
+    static func luminance(_ c: UIColor) -> CGFloat {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0; c.getRed(&r, green: &g, blue: &b, alpha: &a)
+        func lin(_ v: CGFloat) -> CGFloat { v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+    static func ratio(_ a: UIColor, _ b: UIColor) -> CGFloat {
+        let x = luminance(a), y = luminance(b); return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+    /// Moves `c` toward white (or black) until it differs from `against` by at least `target`.
+    private func separated(_ c: UIColor, from against: UIColor, target: CGFloat) -> UIColor {
+        var out = c, t: CGFloat = 0
+        let toward: UIColor = Self.luminance(against) < 0.35 ? .white : .black
+        while Self.ratio(out, against) < target, t < 1 { t += 0.05; out = mix(c, toward, t) }
+        return out
+    }
+    /// Whatever was picked, keys stand out from the background and labels are readable on them.
     var keyTheme: KeyTheme {
-        let l = Self.color(letter), bgc = Self.color(background)
-        return KeyTheme(id: "custom", name: "Custom", style: dark ? .dark : .light, background: bgc, letter: l,
-                        function: dark ? mix(l, .black, 0.35) : mix(l, bgc, 0.55), text: Self.color(text), accent: Self.color(accent))
+        let bgc = Self.color(background)
+        let l = separated(Self.color(letter), from: bgc, target: 1.6)
+        var f = dark ? mix(l, .black, 0.35) : mix(l, bgc, 0.55)
+        f = separated(f, from: bgc, target: 1.25)
+        var txt = Self.color(text)
+        if Self.ratio(txt, l) < 4.5 { txt = Self.luminance(l) < 0.4 ? .white : UIColor(white: 0.08, alpha: 1) }
+        var acc = Self.color(accent)
+        if Self.ratio(acc, bgc) < 2 { acc = separated(acc, from: bgc, target: 2.5) }
+        return KeyTheme(id: "custom", name: "Custom", style: dark ? .dark : .light, background: bgc, letter: l, function: f, text: txt, accent: acc)
     }
     static let starter = CustomTheme(background: 0x1B2236, letter: 0x34406A, text: 0xFFFFFF, accent: 0x4C8DFF, dark: true)
 }

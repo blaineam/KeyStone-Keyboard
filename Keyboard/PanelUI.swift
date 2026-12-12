@@ -37,7 +37,7 @@ final class PanelHeader: UIView {
     /// A quiet text button for secondary header actions (Clear).
     static func textButton(_ title: String, _ action: @escaping () -> Void) -> UIButton {
         let b = UIButton(type: .system); b.setTitle(title, for: .normal); b.titleLabel?.font = .systemFont(ofSize: 15)
-        b.tintColor = .secondaryLabel; b.addAction(UIAction { _ in action() }, for: .touchUpInside); return b
+        b.tintColor = Theme.secondaryIconColor; b.addAction(UIAction { _ in action() }, for: .touchUpInside); return b
     }
 }
 
@@ -67,10 +67,10 @@ final class SearchField: UIView {
                                      glassView.topAnchor.constraint(equalTo: topAnchor), glassView.bottomAnchor.constraint(equalTo: bottomAnchor)])
         backgroundColor = UIColor.label.withAlphaComponent(0.04)
         layer.borderWidth = 1.5
-        glass.tintColor = .secondaryLabel; glass.contentMode = .scaleAspectFit
+        glass.tintColor = Theme.secondaryIconColor; glass.contentMode = .scaleAspectFit
         textLabel.font = .systemFont(ofSize: 17); textLabel.lineBreakMode = .byTruncatingHead
         textLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        placeholderLabel.font = .systemFont(ofSize: 17); placeholderLabel.textColor = .secondaryLabel; placeholderLabel.text = placeholder
+        placeholderLabel.font = .systemFont(ofSize: 17); placeholderLabel.textColor = Theme.secondaryIconColor; placeholderLabel.text = placeholder
         caret.layer.cornerRadius = 1
         clear.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal); clear.tintColor = .tertiaryLabel
         clear.addAction(UIAction { [weak self] _ in self?.onClear?() }, for: .touchUpInside)
@@ -102,7 +102,7 @@ final class SearchField: UIView {
     }
     private func update() {
         textLabel.text = text; clear.isHidden = text.isEmpty; placeholderLabel.isHidden = !text.isEmpty
-        textLabel.textColor = .label
+        textLabel.textColor = Theme.iconColor
     }
     override func didMoveToWindow() {
         super.didMoveToWindow()

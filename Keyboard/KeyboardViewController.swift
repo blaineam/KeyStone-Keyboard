@@ -228,7 +228,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
 
     private func buildRows() -> [(CGFloat, [KeyView])] {
         if isNumericPad { return numericRows() }
-        let showNum = settings.showsNumberRow && !isNumericPad
+        let showNum = settings.showsNumberRow && !isNumericPad && topPanel == nil     // never under the GIF or emoji search
         var rows: [(CGFloat, [KeyView])] = []
         let digits = charKeys(KeyboardData.numberRow)
         let del = KeyView(spec: KeySpec(kind: .delete, units: 1.5), text: "")
@@ -278,7 +278,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     func rebuildKeys(animated: Bool) {
         let rows = buildRows()
         grid.rowHeight = rowHeight
-        grid.letterRowOffset = (page == .letters && settings.showsNumberRow && !isNumericPad) ? 1 : 0
+        grid.letterRowOffset = (page == .letters && settings.showsNumberRow && !isNumericPad && topPanel == nil) ? 1 : 0
         for r in rows { for k in r.1 { k.twoTone = settings.twoTone } }
         grid.setRows(rows.map { (indent: $0.0, keys: $0.1) })
         barHeight.constant = topPanel != nil ? 172 : (isPad ? 52 : (compact ? 32 : 44))
@@ -319,6 +319,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         var host = view.superview; var depth = 0
         while let h = host, depth < 4 { h.backgroundColor = theme.background; host = h.superview; depth += 1 }
         topEdge.isHidden = theme.background == nil
+        bar.applyTheme()
         topEdge.tint(theme.text)
         if let forced = theme.style { view.overrideUserInterfaceStyle = forced; return }
         switch proxy.keyboardAppearance ?? .default {
@@ -329,16 +330,16 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     }
     private func settingsChanged() { refreshAppearance(); rebuildKeys(animated: true); refreshState() }
 
-    /// A swipe down opens the number row one step (digits in the toolbar space, then digits plus toolbar); a swipe up closes it.
+    /// A swipe up opens the number row one step (digits in the toolbar space, then digits plus toolbar); a swipe down closes it.
     func stepNumberRow(down: Bool) {
-        guard settings.numberRowMode == .swipe else { return }
-        setNumberRowLevel(settings.numberRowLevel + (down ? 1 : -1))
+        guard settings.numberRowMode == .swipe, topPanel == nil else { return }
+        setNumberRowLevel(settings.numberRowLevel + (down ? -1 : 1))
     }
     func gridVerticalSwipe(down: Bool) { stepNumberRow(down: down) }
 
     func setNumberRowLevel(_ requested: Int) {
         let t0 = ProcessInfo.processInfo.systemUptime; defer { Diag.record("numberRow", (ProcessInfo.processInfo.systemUptime - t0) * 1000) }
-        guard settings.numberRowMode == .swipe else { return }
+        guard settings.numberRowMode == .swipe, topPanel == nil else { return }
         let level = min(max(requested, 0), 2), old = settings.numberRowLevel
         guard level != old else { return }
         settings.numberRowLevel = level           // remembered for next time
@@ -756,14 +757,28 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         dismissPanel(); dismissTopPanel()
         v.translatesAutoresizingMaskIntoConstraints = false
         view.insertSubview(v, belowSubview: overlay)
+        let bottom = v.bottomAnchor.constraint(equalTo: grid.topAnchor); topBottom = bottom; topExpanded = false
         NSLayoutConstraint.activate([v.leadingAnchor.constraint(equalTo: view.leadingAnchor), v.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                                     v.topAnchor.constraint(equalTo: view.topAnchor), v.bottomAnchor.constraint(equalTo: grid.topAnchor)])
+                                     v.topAnchor.constraint(equalTo: view.topAnchor), bottom])
         topPanel = v; bar.isHidden = true
         shift = .off; autoShifted = false
         rebuildKeys(animated: true)
     }
+    private var topBottom: NSLayoutConstraint?
+    private var topExpanded = false
+    /// Hides the keys so a search panel can use the whole keyboard (or brings them back).
+    func setTopPanelExpanded(_ on: Bool) {
+        guard let v = topPanel, on != topExpanded else { return }
+        topExpanded = on
+        topBottom?.isActive = false
+        let c = on ? v.bottomAnchor.constraint(equalTo: view.bottomAnchor) : v.bottomAnchor.constraint(equalTo: grid.topAnchor)
+        c.isActive = true; topBottom = c
+        grid.isHidden = on
+        UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
+    }
     func dismissTopPanel() {
         guard topPanel != nil else { return }
+        topExpanded = false; grid.isHidden = false
         topPanel?.removeFromSuperview(); topPanel = nil; sink = nil
         bar.isHidden = false; rebuildKeys(animated: true); refreshState()
     }

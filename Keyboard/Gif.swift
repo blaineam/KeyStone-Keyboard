@@ -6,10 +6,12 @@ import KeyStoneCore
 // Klipy rules (docs.klipy.com): requests and media loads come straight from the end user's device, no proxy,
 // nothing stored or re-hosted, URLs used unmodified, results in their own unmixed grid, ads off (no customer_id).
 
-struct GifItem {
+struct GifItem: Codable {
     let id: Int, title: String, aspect: CGFloat
     let thumb: URL, gif: URL
 }
+
+struct GifCategory { let name: String, query: String }
 
 enum KlipyError: Error { case noKey, badResponse, network }
 
@@ -35,6 +37,18 @@ final class KlipyClient {
     func trending(page: Int = 1) async throws -> [GifItem] { try await fetch("gifs/trending", ["per_page": "30", "page": "\(page)"]) }
     func search(_ q: String, page: Int = 1) async throws -> [GifItem] { try await fetch("gifs/search", ["q": q, "per_page": "30", "page": "\(page)"]) }
 
+    private struct CategoryEnvelope: Decodable {
+        let data: Cats?
+        struct Cats: Decodable { let categories: [Cat] }
+        struct Cat: Decodable { let category: String, query: String }
+    }
+    func categories() async throws -> [GifCategory] {
+        guard let url = URL(string: "https://api.klipy.com/api/v1/\(key)/gifs/categories") else { throw KlipyError.badResponse }
+        let (data, resp) = try await session.data(from: url)
+        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw KlipyError.badResponse }
+        return (try JSONDecoder().decode(CategoryEnvelope.self, from: data).data?.categories ?? []).map { GifCategory(name: $0.category, query: $0.query) }
+    }
+
     private func fetch(_ path: String, _ query: [String: String]) async throws -> [GifItem] {
         var c = URLComponents(string: "https://api.klipy.com/api/v1/\(key)/\(path)")!
         c.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
@@ -44,9 +58,9 @@ final class KlipyClient {
         let env = try JSONDecoder().decode(Envelope.self, from: data)
         return (env.data?.data ?? []).compactMap { it in
             guard let f = it.file, let sm = f["sm"] ?? f["xs"] ?? f["md"], let md = f["md"] ?? f["hd"] ?? f["sm"],
-                  let thumb = (sm["jpg"] ?? sm["gif"])?.url.flatMap(URL.init), let gif = md["gif"]?.url.flatMap(URL.init),
+                  let thumb = (sm["gif"] ?? sm["jpg"])?.url.flatMap(URL.init), let gif = md["gif"]?.url.flatMap(URL.init),
                   Self.allowedHosts.contains(thumb.host ?? ""), Self.allowedHosts.contains(gif.host ?? "") else { return nil }
-            let w = (sm["jpg"] ?? sm["gif"])?.width ?? 1, h = (sm["jpg"] ?? sm["gif"])?.height ?? 1
+            let w = (sm["gif"] ?? sm["jpg"])?.width ?? 1, h = (sm["gif"] ?? sm["jpg"])?.height ?? 1
             return GifItem(id: it.id, title: it.title ?? "GIF", aspect: CGFloat(w / max(h, 1)), thumb: thumb, gif: gif)
         }
     }
@@ -72,38 +86,54 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
     var onClose: (() -> Void)?
     var onInsertLink: ((URL) -> Void)?
     var onAccept: (() -> Void)?
+    /// Asks the keyboard to hide (true) or show (false) its keys under the panel.
+    var onLayoutRequest: ((Bool) -> Void)?
     private let client: KlipyClient?
     private let hasFullAccess: Bool
     private let field = SearchField(placeholder: "Search KLIPY")
     private let status = UILabel()
     private let collection: UICollectionView
     private let consent = UIView()
+    private let chips = UIScrollView(), chipStack = UIStackView()
+    private var chipsHeight: NSLayoutConstraint!
     private var items: [GifItem] = []
     private var query = ""
+    private var selectedChip: String? = "trending"
+    private var categories: [GifCategory] = []
+    private(set) var expanded = false
     private var searchTask: Task<Void, Never>?
-    private var thumbs = NSCache<NSURL, UIImage>()
+    private var idleTask: Task<Void, Never>?
+    /// Animated previews are small and cached by size, because a keyboard has very little memory.
+    private var thumbs: NSCache<NSURL, UIImage> = { let c = NSCache<NSURL, UIImage>(); c.totalCostLimit = 16_000_000; return c }()
     private var loading: [NSURL: Task<Void, Never>] = [:]
 
     init(client: KlipyClient?, hasFullAccess: Bool, accepted: Bool) {
         self.client = client; self.hasFullAccess = hasFullAccess
-        let layout = UICollectionViewFlowLayout(); layout.scrollDirection = .horizontal
-        layout.minimumLineSpacing = 6; layout.sectionInset = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
-        collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        collection = UICollectionView(frame: .zero, collectionViewLayout: Self.layout(expanded: false))
         super.init(frame: .zero)
-        thumbs.countLimit = 60
 
         let row = searchRow(field: field) { [weak self] in self?.searchTask?.cancel(); self?.onClose?() }
-        field.onClear = { [weak self] in self?.query = ""; self?.refreshSearchLabel(); self?.scheduleSearch(delay: 0) }
-        for v in [row, collection, status, consent] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
-        collection.dataSource = self; collection.delegate = self; collection.backgroundColor = .clear; collection.showsHorizontalScrollIndicator = false
+        field.onClear = { [weak self] in self?.query = ""; self?.selectChip("trending") }
+        let tap = UITapGestureRecognizer(target: self, action: #selector(fieldTapped)); tap.cancelsTouchesInView = false
+        field.addGestureRecognizer(tap)
+        for v in [row, chips, collection, status, consent] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        chips.showsHorizontalScrollIndicator = false; chips.clipsToBounds = true
+        chipStack.axis = .horizontal; chipStack.spacing = 8; chipStack.translatesAutoresizingMaskIntoConstraints = false; chips.addSubview(chipStack)
+        NSLayoutConstraint.activate([chipStack.leadingAnchor.constraint(equalTo: chips.contentLayoutGuide.leadingAnchor, constant: PanelMetrics.inset),
+                                     chipStack.trailingAnchor.constraint(equalTo: chips.contentLayoutGuide.trailingAnchor, constant: -PanelMetrics.inset),
+                                     chipStack.topAnchor.constraint(equalTo: chips.contentLayoutGuide.topAnchor), chipStack.bottomAnchor.constraint(equalTo: chips.contentLayoutGuide.bottomAnchor),
+                                     chipStack.heightAnchor.constraint(equalTo: chips.frameLayoutGuide.heightAnchor)])
+        collection.dataSource = self; collection.delegate = self; collection.backgroundColor = .clear
         collection.register(GifCell.self, forCellWithReuseIdentifier: "g")
         status.font = .systemFont(ofSize: 11); status.textColor = .secondaryLabel; status.textAlignment = .center
-        status.text = "Tap to copy the GIF, then paste · Powered by KLIPY"
+        status.text = Self.hint
         let m = PanelMetrics.inset
+        chipsHeight = chips.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             row.topAnchor.constraint(equalTo: topAnchor, constant: 10), row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: m),
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -m), row.heightAnchor.constraint(equalToConstant: PanelMetrics.field),
-            collection.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 10), collection.leadingAnchor.constraint(equalTo: leadingAnchor), collection.trailingAnchor.constraint(equalTo: trailingAnchor),
+            chips.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 8), chips.leadingAnchor.constraint(equalTo: leadingAnchor), chips.trailingAnchor.constraint(equalTo: trailingAnchor), chipsHeight,
+            collection.topAnchor.constraint(equalTo: chips.bottomAnchor, constant: 8), collection.leadingAnchor.constraint(equalTo: leadingAnchor), collection.trailingAnchor.constraint(equalTo: trailingAnchor),
             collection.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
             status.leadingAnchor.constraint(equalTo: leadingAnchor), status.trailingAnchor.constraint(equalTo: trailingAnchor), status.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6), status.heightAnchor.constraint(equalToConstant: 14),
             consent.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 6), consent.leadingAnchor.constraint(equalTo: leadingAnchor), consent.trailingAnchor.constraint(equalTo: trailingAnchor), consent.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -112,10 +142,31 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
         buildConsent()
         if !hasFullAccess { showConsentMessage("GIF search needs Full Access.\nTurn it on in Settings › General › Keyboard › Keyboards › KeyStone.", allow: false) }
         else if client == nil { showConsentMessage("GIF search isn’t configured in this build.", allow: false) }
-        else if accepted { consent.isHidden = true; load() }
+        else if accepted { consent.isHidden = true; start() }
         else { consent.isHidden = false; status.isHidden = true }
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    private static let hint = "Tap a GIF to copy it, then paste · Powered by KLIPY"
+
+    private static func layout(expanded: Bool) -> UICollectionViewFlowLayout {
+        let l = UICollectionViewFlowLayout()
+        l.scrollDirection = expanded ? .vertical : .horizontal
+        l.minimumLineSpacing = 6; l.minimumInteritemSpacing = 6
+        l.sectionInset = UIEdgeInsets(top: 0, left: 12, bottom: expanded ? 8 : 0, right: 12)
+        return l
+    }
+
+    /// Compact: a short strip of small previews while the keys are showing. Expanded: keys hidden, a grid of bigger ones.
+    func setExpanded(_ on: Bool) {
+        guard on != expanded else { return }
+        expanded = on
+        chipsHeight.constant = on ? 30 : 0
+        collection.setCollectionViewLayout(Self.layout(expanded: on), animated: false)
+        collection.reloadData(); collection.setContentOffset(.zero, animated: false)
+        chips.isHidden = !on
+    }
+    @objc private func fieldTapped() { if expanded { onLayoutRequest?(false) } }
 
     // Consent: shown the first time, remembered on accept, shown again after "Not now".
     private let consentText = UILabel()
@@ -139,14 +190,58 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
         consent.isHidden = false; status.isHidden = true; consentText.text = m; allowButton.isHidden = !allow
         laterButton.configuration?.title = "Close"
     }
-    private func accept() { consent.isHidden = true; status.isHidden = false; onAccept?(); load() }
+    private func accept() { consent.isHidden = true; status.isHidden = false; onAccept?(); start() }
+    private func start() {
+        loadCategories(); load()
+        if Settings.shared.recentGifs.isEmpty == false { selectedChip = "recent"; rebuildChips(); load() }
+    }
+
+    // MARK: Chips: Recent, Trending and KLIPY's categories
+
+    private func loadCategories() {
+        guard let client, categories.isEmpty else { rebuildChips(); return }
+        Task { @MainActor [weak self] in
+            self?.categories = (try? await client.categories()) ?? []
+            self?.rebuildChips()
+        }
+    }
+    private func rebuildChips() {
+        chipStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        var entries: [(id: String, title: String)] = []
+        if !Settings.shared.recentGifs.isEmpty { entries.append(("recent", "Recent")) }
+        entries.append(("trending", "Trending"))
+        entries += categories.map { ("cat:" + $0.query, $0.name.capitalized) }
+        for e in entries {
+            var cfg = selectedChip == e.id ? UIButton.Configuration.filled() : UIButton.Configuration.gray()
+            cfg.title = e.title; cfg.buttonSize = .small; cfg.cornerStyle = .capsule
+            if selectedChip == e.id { cfg.baseBackgroundColor = Theme.accent; cfg.baseForegroundColor = .white }
+            let b = UIButton(configuration: cfg)
+            b.addAction(UIAction { [weak self] _ in self?.selectChip(e.id) }, for: .touchUpInside)
+            chipStack.addArrangedSubview(b)
+        }
+    }
+    private func selectChip(_ id: String) {
+        selectedChip = id
+        if id.hasPrefix("cat:") { query = String(id.dropFirst(4)) } else { query = "" }
+        refreshSearchLabel(); rebuildChips(); load()
+    }
 
     // MARK: Search
 
     private func refreshSearchLabel() { field.text = query }
-    func sinkType(_ s: String) { query += s; refreshSearchLabel(); scheduleSearch(delay: 450) }
-    func sinkDelete() { if !query.isEmpty { query.removeLast(); refreshSearchLabel(); scheduleSearch(delay: 450) } }
-    func sinkSubmit() { scheduleSearch(delay: 0) }
+    func sinkType(_ s: String) { typed { query += s } }
+    func sinkDelete() { if !query.isEmpty { typed { query.removeLast() } } }
+    func sinkSubmit() { scheduleSearch(delay: 0); onLayoutRequest?(true) }
+    private func typed(_ edit: () -> Void) {
+        edit(); selectedChip = nil; refreshSearchLabel(); scheduleSearch(delay: 450)
+        // When typing stops, the keys step aside and the results get the room.
+        idleTask?.cancel()
+        idleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard let self, !Task.isCancelled, !self.query.isEmpty else { return }
+            self.onLayoutRequest?(true)
+        }
+    }
 
     private func scheduleSearch(delay: Int) {
         searchTask?.cancel()
@@ -157,7 +252,12 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
         }
     }
     private func load() {
-        guard let client, hasFullAccess else { return }
+        guard hasFullAccess else { return }
+        if selectedChip == "recent" {
+            items = Settings.shared.recentGifs; collection.reloadData(); collection.setContentOffset(.zero, animated: false)
+            status.text = Self.hint; return
+        }
+        guard let client else { return }
         let q = query.trimmingCharacters(in: .whitespaces)
         searchTask?.cancel()
         searchTask = Task { @MainActor [weak self] in
@@ -165,7 +265,7 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
                 let r = q.isEmpty ? try await client.trending() : try await client.search(q)
                 guard let self, !Task.isCancelled else { return }
                 self.items = r; self.collection.reloadData(); self.collection.setContentOffset(.zero, animated: false)
-                self.status.text = r.isEmpty ? "No GIFs found" : "Tap to copy the GIF, then paste · Powered by KLIPY"
+                self.status.text = r.isEmpty ? "No GIFs found" : Self.hint
             } catch { if !Task.isCancelled { self?.status.text = "Couldn’t reach KLIPY" } }
         }
     }
@@ -174,7 +274,13 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
 
     func collectionView(_ cv: UICollectionView, numberOfItemsInSection s: Int) -> Int { items.count }
     func collectionView(_ cv: UICollectionView, layout: UICollectionViewLayout, sizeForItemAt ip: IndexPath) -> CGSize {
-        let h = max(cv.bounds.height - 4, 60); return CGSize(width: min(max(h * items[ip.item].aspect, 60), 220), height: h)
+        let aspect = max(items[ip.item].aspect, 0.4)
+        if expanded {
+            let w = floor((cv.bounds.width - 24 - 6) / 2)
+            return CGSize(width: w, height: min(max(w / aspect, 80), 170))
+        }
+        let h = min(max(cv.bounds.height - 4, 50), 74)        // small, so more of them fit while typing
+        return CGSize(width: min(max(h * aspect, 50), 150), height: h)
     }
     func collectionView(_ cv: UICollectionView, cellForItemAt ip: IndexPath) -> UICollectionViewCell {
         let c = cv.dequeueReusableCell(withReuseIdentifier: "g", for: ip) as! GifCell
@@ -190,13 +296,9 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
         guard loading[key] == nil else { return }
         loading[key] = Task { @MainActor [weak self, weak cell] in
             defer { self?.loading[key] = nil }
-            guard let data = try? await client.data(url) else { return }
-            var img = await Self.decode(data)
-            // A static thumbnail: use the animated GIF itself so the preview plays.
-            if (img?.images?.count ?? 0) < 2, let full = self?.items.first(where: { $0.thumb == url })?.gif, full != url,
-               let fdata = try? await client.data(full), let anim = await Self.decode(fdata) { img = anim }
-            guard let img else { return }
-            self?.thumbs.setObject(img, forKey: key)
+            guard let data = try? await client.data(url), let img = await Self.decode(data) else { return }
+            let frames = max(img.images?.count ?? 1, 1)
+            self?.thumbs.setObject(img, forKey: key, cost: frames * Int(img.size.width * img.size.height) * 4)
             if cell?.representedURL == url { cell?.imageView.image = img }
         }
     }
@@ -204,6 +306,7 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
     /// Only if that fails does it fall back to inserting the GIF's link.
     func collectionView(_ cv: UICollectionView, didSelectItemAt ip: IndexPath) { copyGif(items[ip.item]) }
     private func copyGif(_ item: GifItem) {
+        remember(item)
         guard let client else { onInsertLink?(item.gif); status.text = "Inserted link"; return }
         status.text = "Copying GIF…"
         Task { @MainActor [weak self] in
@@ -218,16 +321,22 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
             }
         }
     }
+    /// Recently used GIFs are remembered on this device only (their addresses, never the images).
+    private func remember(_ item: GifItem) {
+        var r = Settings.shared.recentGifs.filter { $0.id != item.id }
+        r.insert(item, at: 0); Settings.shared.recentGifs = Array(r.prefix(30))
+        if selectedChip != "recent" { rebuildChips() }
+    }
 
-    /// Decodes a GIF into a small animated image (at most 36 frames, 260 px) so previews play without much memory.
+    /// Decodes a GIF into a small animated image (at most 10 frames, 200 px) so previews play without much memory.
     nonisolated static func decode(_ data: Data) async -> UIImage? {
         await Task.detached(priority: .userInitiated) { () -> UIImage? in
             guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
             let n = CGImageSourceGetCount(src)
-            guard n > 1 else { return UIImage(data: data) }
-            let step = max(1, Int((Double(n) / 36).rounded(.up)))
+            let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 200]
+            guard n > 1 else { return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary).map { UIImage(cgImage: $0) } }
+            let step = max(1, Int((Double(n) / 10).rounded(.up)))
             var frames: [UIImage] = []; var total = 0.0
-            let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 260]
             for i in stride(from: 0, to: n, by: step) {
                 guard let cg = CGImageSourceCreateThumbnailAtIndex(src, i, opts as CFDictionary) else { continue }
                 frames.append(UIImage(cgImage: cg))

@@ -38,7 +38,7 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
         // Undo and redo live in their own fixed corner so they stay put whether tools or suggestions are showing.
         for (b, name, tool) in [(undoButton, "arrow.uturn.backward", Tool.undo), (redoButton, "arrow.uturn.forward", Tool.redo)] {
             b.setImage(UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)), for: .normal)
-            b.tintColor = .label; b.accessibilityLabel = "\(tool)"
+            b.tintColor = Theme.iconColor; b.accessibilityLabel = "\(tool)"
             b.addAction(UIAction { [weak self] _ in self?.onTool?(tool) }, for: .touchUpInside)
             undoStack.addArrangedSubview(b)
         }
@@ -176,7 +176,7 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
             case .undo: name = "arrow.uturn.backward"; case .redo: name = "arrow.uturn.forward"
             }
             b.setImage(UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)), for: .normal)
-            b.tintColor = .label
+            b.tintColor = Theme.iconColor
             b.accessibilityLabel = "\(tool)"
             b.addAction(UIAction { [weak self] _ in self?.onTool?(tool) }, for: .touchUpInside)
             toolStack.addArrangedSubview(b); toolButtons[tool] = b
@@ -203,6 +203,11 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
         suggestStack.isHidden = on || !showingSuggestions
         badge.alpha = (on || showingSuggestions) ? 0 : 1
         setUndoRedoVisible(undoVisible)
+    }
+    /// Re-colours the toolbar glyphs for the current theme.
+    func applyTheme() {
+        for b in Array(toolButtons.values) + [undoButton, redoButton] { b.tintColor = Theme.iconColor }
+        badge.backgroundColor = Theme.accent
     }
     func setClipboardBadge(_ on: Bool) { badge.isHidden = !on; badge.backgroundColor = Theme.accent }
 

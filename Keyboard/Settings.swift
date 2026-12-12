@@ -72,6 +72,11 @@ final class Settings {
 
     // Third-party consent (per device, remembered once accepted).
     var klipyAccepted: Bool { get { b("klipyAccepted") } set { d.set(newValue, forKey: "klipyAccepted") } }
+    /// Recently copied GIFs (addresses only), newest first.
+    var recentGifs: [GifItem] {
+        get { d.data(forKey: "recentGifs").flatMap { try? JSONDecoder().decode([GifItem].self, from: $0) } ?? [] }
+        set { d.set(try? JSONEncoder().encode(newValue), forKey: "recentGifs") }
+    }
     var recentEmoji: [String] {
         get { d.stringArray(forKey: "recentEmoji") ?? [] }
         set { d.set(Array(newValue.prefix(32)), forKey: "recentEmoji") }

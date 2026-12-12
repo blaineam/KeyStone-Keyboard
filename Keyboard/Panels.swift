@@ -77,13 +77,13 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
         let bottom = UIView(); bottom.translatesAutoresizingMaskIntoConstraints = false; addSubview(bottom)
         let abc = UIButton(type: .system); abc.setTitle("ABC", for: .normal); abc.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
         abc.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside); abc.accessibilityLabel = "emojiABC"; abc.tintColor = Theme.accent
-        let del = RepeatButton(); del.setImage(UIImage(systemName: "delete.left"), for: .normal); del.tintColor = .label
+        let del = RepeatButton(); del.setImage(UIImage(systemName: "delete.left"), for: .normal); del.tintColor = Theme.iconColor
         del.action = { [weak self] in self?.onDelete?() }
         tabs.axis = .horizontal; tabs.distribution = .fillEqually
         for (i, sec) in sections.enumerated() {
             let b = UIButton(type: .system)
             let name = sec.title == "Frequently Used" ? "clock" : (Self.order.firstIndex(of: sec.title).map { icons[$0 + 1] } ?? "face.smiling")
-            b.setImage(UIImage(systemName: name), for: .normal); b.tintColor = .secondaryLabel
+            b.setImage(UIImage(systemName: name), for: .normal); b.tintColor = Theme.secondaryIconColor
             b.addAction(UIAction { [weak self] _ in self?.scroll(to: i) }, for: .touchUpInside)
             tabs.addArrangedSubview(b); tabButtons.append(b)
         }
@@ -110,7 +110,7 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
     required init?(coder: NSCoder) { fatalError() }
 
     private func highlightTab(_ i: Int) {
-        for (j, b) in tabButtons.enumerated() { b.tintColor = j == i ? Theme.accent : .secondaryLabel }
+        for (j, b) in tabButtons.enumerated() { b.tintColor = j == i ? Theme.accent : Theme.secondaryIconColor }
     }
     func scrollViewDidScroll(_ sv: UIScrollView) {
         let top = collection.indexPathsForVisibleItems.map { $0.section }.min() ?? 0
@@ -410,6 +410,7 @@ extension KeyboardViewController {
         let p = EmojiSearchPanel(index: emojiIndex, recents: Settings.shared.recentEmoji)
         p.onClose = { [weak self] in self?.dismissTopPanel(); self?.showEmojiPanel() }
         p.onInsert = { [weak self] e in self?.gridTick(); self?.insertFromPanel(e); self?.remember(emoji: e) }
+        p.onLayoutRequest = { [weak self, weak p] expanded in self?.setTopPanelExpanded(expanded); p?.setExpanded(expanded) }
         sink = p
         presentTop(p)
     }
@@ -434,8 +435,10 @@ extension KeyboardViewController {
         p.onClose = { [weak self] in self?.dismissTopPanel() }
         p.onAccept = { Settings.shared.klipyAccepted = true }
         p.onInsertLink = { [weak self] url in self?.insertFromPanel(url.absoluteString) }
+        p.onLayoutRequest = { [weak self, weak p] expanded in self?.setTopPanelExpanded(expanded); p?.setExpanded(expanded) }
         sink = p
         presentTop(p)
+        setTopPanelExpanded(true); p.setExpanded(true)       // opens as a browsable grid; tap the search field to bring the keys back
     }
 }
 
@@ -444,6 +447,10 @@ extension KeyboardViewController {
 final class EmojiSearchPanel: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, TextSink {
     var onClose: (() -> Void)?
     var onInsert: ((String) -> Void)?
+    /// Asks the keyboard to hide (true) or show (false) its keys under the panel.
+    var onLayoutRequest: ((Bool) -> Void)?
+    private(set) var expanded = false
+    private var idleTask: Task<Void, Never>?
     private let index: EmojiIndex
     private let recents: [String]
     private let field = SearchField(placeholder: "Search emoji")
@@ -460,6 +467,8 @@ final class EmojiSearchPanel: UIView, UICollectionViewDataSource, UICollectionVi
         super.init(frame: .zero)
         let row = searchRow(field: field) { [weak self] in self?.onClose?() }
         field.onClear = { [weak self] in self?.query = ""; self?.refresh() }
+        let tap = UITapGestureRecognizer(target: self, action: #selector(fieldTapped)); tap.cancelsTouchesInView = false
+        field.addGestureRecognizer(tap)
         for v in [row, collection, emptyLabel] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         collection.dataSource = self; collection.delegate = self; collection.backgroundColor = .clear; collection.showsHorizontalScrollIndicator = false
         collection.register(SearchEmojiCell.self, forCellWithReuseIdentifier: "s")
@@ -476,9 +485,27 @@ final class EmojiSearchPanel: UIView, UICollectionViewDataSource, UICollectionVi
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func sinkType(_ s: String) { query += s; refresh() }
-    func sinkDelete() { if !query.isEmpty { query.removeLast(); refresh() } }
-    func sinkSubmit() {}
+    func sinkType(_ s: String) { query += s; refresh(); scheduleExpand() }
+    func sinkDelete() { if !query.isEmpty { query.removeLast(); refresh(); scheduleExpand() } }
+    func sinkSubmit() { onLayoutRequest?(true) }
+    @objc private func fieldTapped() { if expanded { onLayoutRequest?(false) } }
+    /// When typing stops, the keys step aside and the results get the room.
+    private func scheduleExpand() {
+        idleTask?.cancel()
+        idleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard let self, !Task.isCancelled, !self.query.isEmpty else { return }
+            self.onLayoutRequest?(true)
+        }
+    }
+    func setExpanded(_ on: Bool) {
+        guard on != expanded else { return }
+        expanded = on
+        let l = UICollectionViewFlowLayout(); l.scrollDirection = on ? .vertical : .horizontal
+        l.minimumLineSpacing = on ? 6 : 2; l.minimumInteritemSpacing = 2
+        l.sectionInset = UIEdgeInsets(top: 0, left: 8, bottom: on ? 8 : 0, right: 8)
+        collection.setCollectionViewLayout(l, animated: false); collection.reloadData(); collection.setContentOffset(.zero, animated: false)
+    }
 
     private func refresh() {
         let q = query.trimmingCharacters(in: .whitespaces)
@@ -492,7 +519,9 @@ final class EmojiSearchPanel: UIView, UICollectionViewDataSource, UICollectionVi
         collection.reloadData(); collection.setContentOffset(.zero, animated: false)
     }
     func collectionView(_ cv: UICollectionView, numberOfItemsInSection s: Int) -> Int { results.count }
-    func collectionView(_ cv: UICollectionView, layout: UICollectionViewLayout, sizeForItemAt ip: IndexPath) -> CGSize { CGSize(width: 52, height: max(cv.bounds.height, 44)) }
+    func collectionView(_ cv: UICollectionView, layout: UICollectionViewLayout, sizeForItemAt ip: IndexPath) -> CGSize {
+        expanded ? CGSize(width: floor((cv.bounds.width - 16) / 7), height: 48) : CGSize(width: 52, height: max(cv.bounds.height, 44))
+    }
     func collectionView(_ cv: UICollectionView, cellForItemAt ip: IndexPath) -> UICollectionViewCell {
         let c = cv.dequeueReusableCell(withReuseIdentifier: "s", for: ip) as! SearchEmojiCell
         c.label.text = results[ip.item].emoji; return c
