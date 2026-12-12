@@ -66,15 +66,20 @@ struct SetupList: View {
             } header: { Text("Set up") }
 
             Section {
-                TryField(text: $text, pasted: $pastedGif, focused: $focused)
-                    .frame(minHeight: 44)
-                    .accessibilityIdentifier("tryfield")
-                if let g = pastedGif {
-                    HStack {
-                        PastedImageView(image: g).frame(height: 150).clipShape(RoundedRectangle(cornerRadius: 10))
-                        Spacer()
-                        Button("Clear", role: .destructive) { pastedGif = nil }.buttonStyle(.borderless)
+                VStack(alignment: .leading, spacing: 8) {
+                    if let g = pastedGif {
+                        PastedImageView(image: g)
+                            .aspectRatio(g.size.width / max(g.size.height, 1), contentMode: .fit)
+                            .frame(maxHeight: 160, alignment: .leading)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(alignment: .topTrailing) {
+                                Button { pastedGif = nil } label: { Image(systemName: "xmark.circle.fill").font(.title3).symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.55)) }
+                                    .buttonStyle(.borderless).padding(6)
+                            }
                     }
+                    TryField(text: $text, pasted: $pastedGif, focused: $focused)
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("tryfield")
                 }
             } header: { Text("Try it") } footer: { Text("Type here, or open the keyboard's GIF search, tap a GIF, then tap here and choose Paste. A pasted GIF shows below.") }
 
@@ -244,6 +249,6 @@ struct TryField: UIViewRepresentable {
 
 struct PastedImageView: UIViewRepresentable {
     let image: UIImage
-    func makeUIView(context: Context) -> UIImageView { let v = UIImageView(); v.contentMode = .scaleAspectFit; v.clipsToBounds = true; v.setContentHuggingPriority(.defaultLow, for: .horizontal); return v }
+    func makeUIView(context: Context) -> UIImageView { let v = UIImageView(); v.contentMode = .scaleAspectFill; v.clipsToBounds = true; v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal); v.setContentCompressionResistancePriority(.defaultLow, for: .vertical); return v }
     func updateUIView(_ v: UIImageView, context: Context) { v.image = image }
 }
