@@ -492,7 +492,7 @@ final class EmojiSearchPanel: UIView, UICollectionViewDataSource, UICollectionVi
             row.topAnchor.constraint(equalTo: topAnchor, constant: 10), row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: m),
             row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -m), row.heightAnchor.constraint(equalToConstant: PanelMetrics.field),
             collection.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 10), collection.leadingAnchor.constraint(equalTo: leadingAnchor),
-            collection.trailingAnchor.constraint(equalTo: trailingAnchor), collection.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            collection.trailingAnchor.constraint(equalTo: trailingAnchor), collection.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
             emptyLabel.centerXAnchor.constraint(equalTo: collection.centerXAnchor), emptyLabel.centerYAnchor.constraint(equalTo: collection.centerYAnchor),
         ])
         refresh()
@@ -534,7 +534,7 @@ final class EmojiSearchPanel: UIView, UICollectionViewDataSource, UICollectionVi
     }
     func collectionView(_ cv: UICollectionView, numberOfItemsInSection s: Int) -> Int { results.count }
     func collectionView(_ cv: UICollectionView, layout: UICollectionViewLayout, sizeForItemAt ip: IndexPath) -> CGSize {
-        expanded ? CGSize(width: floor((cv.bounds.width - 16) / 7), height: 48) : CGSize(width: 52, height: max(cv.bounds.height, 44))
+        expanded ? CGSize(width: floor((cv.bounds.width - 16) / 7), height: 48) : CGSize(width: 52, height: min(max(cv.bounds.height, 44), 56))
     }
     func collectionView(_ cv: UICollectionView, cellForItemAt ip: IndexPath) -> UICollectionViewCell {
         let c = cv.dequeueReusableCell(withReuseIdentifier: "s", for: ip) as! SearchEmojiCell

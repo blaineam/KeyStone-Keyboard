@@ -283,7 +283,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         grid.letterRowOffset = (page == .letters && settings.showsNumberRow && !isNumericPad && topPanel == nil) ? 1 : 0
         for r in rows { for k in r.1 { k.twoTone = settings.twoTone } }
         grid.setRows(rows.map { (indent: $0.0, keys: $0.1) })
-        barHeight.constant = topPanel != nil ? (compact ? 96 : 134) : (isPad ? 52 : (compact ? 32 : 44))
+        barHeight.constant = topPanel != nil ? (topPanel is GifPanel ? (compact ? 96 : 134) : (compact ? 76 : 100)) : (isPad ? 52 : (compact ? 32 : 44))
         bar.setHandleVisible(settings.numberRowMode == .swipe)
         applyTools()
         let total = max(barHeight.constant + CGFloat(rows.count) * rowHeight + 6, panel != nil ? panelMinHeight : 0)   // panels keep their height when settings change under them
