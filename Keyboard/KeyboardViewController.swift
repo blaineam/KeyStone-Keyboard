@@ -4,11 +4,25 @@ import KeyStoneCore
 
 /// Diagnostic only: sees every touch that reaches the keyboard before any view does, and changes nothing.
 final class TouchSpy: UIGestureRecognizer {
+    private var seen = Set<ObjectIdentifier>()
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        for t in touches { Diag.bump("rawBegan"); let p = t.location(in: view); Diag.log("raw \(Int(p.x)),\(Int(p.y))") }
+        for t in touches { seen.insert(ObjectIdentifier(t)); Diag.bump("rawBegan"); let p = t.location(in: view); Diag.log("raw \(Int(p.x)),\(Int(p.y))") }
     }
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .failed }
+    /// A touch that moves or ends here without ever having begun here lost its first event: that is a dropped key.
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        for t in touches where !seen.contains(ObjectIdentifier(t)) {
+            seen.insert(ObjectIdentifier(t)); Diag.bump("orphan"); let p = t.location(in: view); Diag.log("ORPHAN (began elsewhere) at \(Int(p.x)),\(Int(p.y))")
+        }
+    }
+    private func finish(_ touches: Set<UITouch>) {
+        for t in touches {
+            if !seen.contains(ObjectIdentifier(t)) { Diag.bump("orphan"); let p = t.location(in: view); Diag.log("ORPHAN end at \(Int(p.x)),\(Int(p.y))") }
+            seen.remove(ObjectIdentifier(t))
+        }
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish(touches) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { finish(touches) }
+    override func reset() { }
 }
 final class KeyboardRootView: UIInputView, UIInputViewAudioFeedback {
     var enableInputClicksWhenVisible: Bool { true }
