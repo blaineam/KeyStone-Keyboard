@@ -418,8 +418,8 @@ final class KeyGrid: UIView {
                     if dist > 52, delegate?.swipeTypingEnabled == true, s.count == 1, s.first!.isLetter, track.startedOnLetter {
                         track.longPress?.cancel(); track.mode = .swipe
                         track.key.pressed = false; popup.dismiss(); beginTrail(with: track.path)
-                    } else if let k = keyAt(p), k !== track.key, case .char = k.spec.kind {
-                        // Slide to a neighbour: the key under the finger when it lifts is the one that types.
+                    } else if dist > track.key.frame.width * 1.15, let k = keyAt(p), k !== track.key, case .char = k.spec.kind {
+                        // A deliberate slide (more than a key's width) to a neighbour changes the key. Small drift while lifting does not.
                         track.longPress?.cancel()
                         Diag.bump("slid")
                         track.key.pressed = false; k.pressed = true; track.key = k; showPopup(for: k, text: k.text)
