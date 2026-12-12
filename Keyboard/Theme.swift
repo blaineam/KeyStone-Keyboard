@@ -76,9 +76,11 @@ enum Theme {
         case .function: return pressed ? t.letter : (twoTone ? t.function : t.letter)
         }
     }
+    /// Text or icons placed on the accent colour: white on dark accents, near-black on bright ones.
+    static var onAccent: UIColor { CustomTheme.ratio(accent, .white) < 3.2 ? UIColor(white: 0.08, alpha: 1) : .white }
     static func text(_ role: KeyRole, dark: Bool) -> UIColor {
         let t = current
-        if role == .accent { return CustomTheme.luminance(accent) > 0.6 ? UIColor(white: 0.1, alpha: 1) : .white }
+        if role == .accent { return onAccent }
         if t.id == "system" { return dark ? .white : .black }
         // Function keys sit on the darker fill; keep their glyphs readable on every theme.
         if role == .function, t.id == "contrast" { return .white }

@@ -199,7 +199,7 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
         consent.backgroundColor = .clear
         consentText.numberOfLines = 0; consentText.textAlignment = .center; consentText.font = .systemFont(ofSize: 13)
         consentText.text = "GIF search is provided by KLIPY, a third party. When you search, your search words and your IP address go to KLIPY, under KLIPY’s Terms of Service and Privacy Policy (klipy.com). Nothing else you type is sent."
-        var a = UIButton.Configuration.filled(); a.title = "Allow"; allowButton.configuration = a
+        var a = UIButton.Configuration.filled(); a.title = "Allow"; a.baseBackgroundColor = Theme.accent; a.baseForegroundColor = Theme.onAccent; allowButton.configuration = a
         var l = UIButton.Configuration.gray(); l.title = "Not now"; laterButton.configuration = l
         allowButton.addAction(UIAction { [weak self] _ in self?.accept() }, for: .touchUpInside)
         laterButton.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .touchUpInside)
@@ -238,7 +238,7 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
         for e in entries {
             var cfg = selectedChip == e.id ? UIButton.Configuration.filled() : UIButton.Configuration.gray()
             cfg.title = e.title; cfg.buttonSize = .small; cfg.cornerStyle = .capsule
-            if selectedChip == e.id { cfg.baseBackgroundColor = Theme.accent; cfg.baseForegroundColor = .white }
+            if selectedChip == e.id { cfg.baseBackgroundColor = Theme.accent; cfg.baseForegroundColor = Theme.onAccent }
             let b = UIButton(configuration: cfg)
             b.addAction(UIAction { [weak self] _ in self?.selectChip(e.id) }, for: .touchUpInside)
             chipStack.addArrangedSubview(b)

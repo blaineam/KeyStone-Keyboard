@@ -350,7 +350,7 @@ final class AIPanel: UIView {
         result.isEditable = false; result.backgroundColor = UIColor.label.withAlphaComponent(0.08)
         result.layer.cornerRadius = 10; result.font = .systemFont(ofSize: 15); result.textContainerInset = UIEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
         status.font = .systemFont(ofSize: 12); status.textColor = .secondaryLabel; status.numberOfLines = 2
-        var ac = UIButton.Configuration.filled(); ac.title = "Replace"; ac.cornerStyle = .capsule; ac.baseBackgroundColor = Theme.accent
+        var ac = UIButton.Configuration.filled(); ac.title = "Replace"; ac.cornerStyle = .capsule; ac.baseBackgroundColor = Theme.accent; ac.baseForegroundColor = Theme.onAccent
         ac.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 18, bottom: 8, trailing: 18)
         apply.configuration = ac; apply.isEnabled = false
         apply.setContentCompressionResistancePriority(.required, for: .horizontal); apply.setContentHuggingPriority(.required, for: .horizontal)

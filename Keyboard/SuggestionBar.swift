@@ -144,7 +144,7 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
 
     /// A brief note over the bar, such as a streak milestone.
     func flash(_ text: String) {
-        let l = UILabel(); l.text = text; l.font = .systemFont(ofSize: 14, weight: .bold); l.textColor = .white
+        let l = UILabel(); l.text = text; l.font = .systemFont(ofSize: 14, weight: .bold); l.textColor = Theme.onAccent
         l.backgroundColor = Theme.accent; l.textAlignment = .center; l.layer.cornerRadius = 12; l.clipsToBounds = true
         l.isUserInteractionEnabled = false; l.alpha = 0
         let w = l.intrinsicContentSize.width + 28
