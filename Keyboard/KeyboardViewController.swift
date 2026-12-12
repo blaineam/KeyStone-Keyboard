@@ -104,8 +104,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self, UITraitHorizontalSizeClass.self]) { (vc: KeyboardViewController, _) in vc.rebuildKeys(animated: false) }
         impact.prepare()
-        view.layer.cornerRadius = 18; view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]; view.layer.cornerCurve = .continuous
-        view.layer.masksToBounds = true           // rounded top; the system's frame bands can't be coloured from an extension
+        view.layer.cornerRadius = 0; view.layer.masksToBounds = false     // square, solid: rounded corners only let the host app's background show
         for (v, top) in [(extTop, true), (extBottom, false)] {
             v.isUserInteractionEnabled = false; v.translatesAutoresizingMaskIntoConstraints = false
             view.insertSubview(v, at: 0)
@@ -358,7 +357,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         let theme = Theme.current
         // The theme tints the system's own keyboard material instead of replacing it, so the keyboard shares one backdrop with
         // iOS's globe/mic band and the strip above; there is no hard edge to see.
-        view.backgroundColor = theme.background?.withAlphaComponent(0.66); extTop.backgroundColor = nil; extBottom.backgroundColor = nil
+        view.backgroundColor = theme.background; extTop.backgroundColor = nil; extBottom.backgroundColor = nil
         // The system container behind the keyboard (top corners, bottom strip) is coloured too, so the theme reaches the frame.
         var host = view.superview; var depth = 0
         while let h = host, depth < 8 { h.backgroundColor = nil; host = h.superview; depth += 1 }
