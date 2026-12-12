@@ -231,7 +231,8 @@ struct TryField: UIViewRepresentable {
     func updateUIView(_ v: GifTextView, context: Context) {
         if v.text != text { v.text = text }
         v.viewWithTag(77)?.isHidden = !text.isEmpty
-        if focused.wrappedValue, !v.isFirstResponder { v.becomeFirstResponder() } else if !focused.wrappedValue, v.isFirstResponder { v.resignFirstResponder() }
+        // Never resign here: the binding lags the first responder by a render, and resigning on every keystroke dismissed the keyboard.
+        if focused.wrappedValue, !v.isFirstResponder, v.window != nil, context.transaction.animation == nil || true { if !context.coordinator.resigned { v.becomeFirstResponder() } }
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: GifTextView, context: Context) -> CGSize? {
         let w = proposal.width ?? 300
@@ -243,7 +244,8 @@ struct TryField: UIViewRepresentable {
         init(_ p: TryField) { parent = p }
         func textViewDidChange(_ tv: UITextView) { parent.text = tv.text; tv.viewWithTag(77)?.isHidden = !tv.text.isEmpty }
         func textViewDidBeginEditing(_ tv: UITextView) { parent.focused.wrappedValue = true }
-        func textViewDidEndEditing(_ tv: UITextView) { parent.focused.wrappedValue = false }
+        var resigned = false
+        func textViewDidEndEditing(_ tv: UITextView) { resigned = true; parent.focused.wrappedValue = false; DispatchQueue.main.async { self.resigned = false } }
     }
 }
 
