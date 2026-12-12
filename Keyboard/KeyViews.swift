@@ -236,11 +236,13 @@ enum Diag {
     private static var lastTick = ProcessInfo.processInfo.systemUptime
     private static var watchdog: Timer?
     /// A 50 ms timer on the main thread: when it fires late, the main thread was busy.
+    static func resumeWatchdog() { lastTick = ProcessInfo.processInfo.systemUptime }
     static func startWatchdog() {
         guard watchdog == nil else { return }
         lastTick = ProcessInfo.processInfo.systemUptime
         watchdog = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
-            let now = ProcessInfo.processInfo.systemUptime; record("mainStall", (now - lastTick - 0.05) * 1000); lastTick = now
+            let now = ProcessInfo.processInfo.systemUptime; let gap = now - lastTick - 0.05; lastTick = now
+            if gap < 3 { record("mainStall", gap * 1000) }       // a longer gap means the keyboard was suspended, not busy
         }
     }
     // A ring of the most recent events, copyable from Settings, so a missed key can be traced to what happened to it.

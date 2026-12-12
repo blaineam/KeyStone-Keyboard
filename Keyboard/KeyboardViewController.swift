@@ -118,6 +118,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         SharedFlags.setAsync(SharedFlags.fullAccessKey, hasFullAccess)
+        Diag.resumeWatchdog()
         DispatchQueue.main.async { [weak self] in self?.refreshAppearance() }     // the container exists by now
         let before = ProStore.cachedPro; ProStore.reloadTestOverride(); if before != ProStore.cachedPro { settingsChanged() }
         tailValid = false; refreshAppearance(); refreshReturnKey(); refreshState()
