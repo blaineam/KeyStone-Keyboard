@@ -96,7 +96,7 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
         NSLayoutConstraint.activate([
             fieldBtn.topAnchor.constraint(equalTo: topAnchor, constant: 8), fieldBtn.leadingAnchor.constraint(equalTo: leadingAnchor, constant: m),
             fieldBtn.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -m), fieldBtn.heightAnchor.constraint(equalToConstant: PanelMetrics.field),
-            collection.topAnchor.constraint(equalTo: fieldBtn.bottomAnchor, constant: 4), collection.leadingAnchor.constraint(equalTo: leadingAnchor),
+            collection.topAnchor.constraint(equalTo: topAnchor), collection.leadingAnchor.constraint(equalTo: leadingAnchor),
             collection.trailingAnchor.constraint(equalTo: trailingAnchor), collection.bottomAnchor.constraint(equalTo: bottom.topAnchor),
             bottom.leadingAnchor.constraint(equalTo: leadingAnchor), bottom.trailingAnchor.constraint(equalTo: trailingAnchor),
             bottom.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6), bottom.heightAnchor.constraint(equalToConstant: 42),
@@ -106,8 +106,23 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
             tabs.topAnchor.constraint(equalTo: bottom.topAnchor), tabs.bottomAnchor.constraint(equalTo: bottom.bottomAnchor),
         ])
         highlightTab(0)
+        collection.contentInsetAdjustmentBehavior = .never
+        self.fieldButton = fieldBtn
+        addSubview(fieldBtn)                  // floats above the grid, which scrolls underneath its glass
     }
     required init?(coder: NSCoder) { fatalError() }
+    private var fieldButton: UIButton?
+    private var lastInset: CGFloat = -1
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let f = fieldButton else { return }
+        let inset = f.frame.maxY + 6
+        if abs(inset - lastInset) > 0.5 {
+            let first = lastInset < 0; lastInset = inset
+            collection.contentInset.top = inset; collection.verticalScrollIndicatorInsets.top = inset
+            if first { collection.setContentOffset(CGPoint(x: 0, y: -inset), animated: false) }
+        }
+    }
 
     private func highlightTab(_ i: Int) {
         for (j, b) in tabButtons.enumerated() { b.tintColor = j == i ? Theme.accent : Theme.secondaryIconColor }
@@ -118,7 +133,7 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
     }
     private func scroll(to s: Int) {
         guard sections.indices.contains(s), let attrs = collection.layoutAttributesForSupplementaryElement(ofKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: s)) else { return }
-        collection.setContentOffset(CGPoint(x: 0, y: attrs.frame.minY), animated: true)
+        collection.setContentOffset(CGPoint(x: 0, y: attrs.frame.minY - collection.contentInset.top), animated: true)
     }
 
     func numberOfSections(in cv: UICollectionView) -> Int { sections.count }

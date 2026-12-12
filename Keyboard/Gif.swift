@@ -217,8 +217,8 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
     }
     private func accept() { consent.isHidden = true; status.isHidden = false; onAccept?(); start() }
     private func start() {
+        selectedChip = Settings.shared.recentGifs.isEmpty ? "trending" : "recent"
         loadCategories(); load()
-        if Settings.shared.recentGifs.isEmpty == false { selectedChip = "recent"; rebuildChips(); load() }
     }
 
     // MARK: Chips: Recent, Trending and KLIPY's categories
@@ -281,6 +281,7 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
     private func load() {
         guard hasFullAccess else { return }
         if selectedChip == "recent" {
+            searchTask?.cancel()
             items = Settings.shared.recentGifs; collection.reloadData(); resetScroll()
             status.text = Self.hint; return
         }

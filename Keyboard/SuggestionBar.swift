@@ -113,14 +113,12 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         handle.frame = CGRect(x: bounds.midX - 22, y: bounds.maxY - 6, width: 44, height: 4)
-        handleTap.frame = CGRect(x: bounds.midX - 60, y: bounds.maxY - 26, width: 120, height: 34)
+        handleTap.frame = CGRect(x: bounds.midX - 50, y: bounds.maxY - 22, width: 100, height: 22)
         if let c = toolButtons[.clipboard], c.superview != nil {
             let f = c.convert(c.bounds, to: self)
             badge.frame = CGRect(x: f.midX + 6, y: f.midY - 14, width: 8, height: 8)
         }
     }
-    /// The bar's gestures also work in the strip just under it, so the handle is easy to grab.
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool { CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height + 8).contains(point) }
     func setHandleVisible(_ v: Bool) { handle.isHidden = !v; handleTap.isHidden = !v }
 
     /// A swipe is judged on begin, change and end: a quick flick may only deliver begin and end.
@@ -130,15 +128,15 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
             if g.state == .began { panFired = false }
             guard !panFired else { return }
             let t = g.translation(in: self), v = g.velocity(in: self)
-            let dragged = abs(t.y) > 6 && abs(t.y) > abs(t.x) * 0.45
-            let flicked = g.state == .ended && abs(v.y) > 120 && abs(v.y) > abs(v.x) * 0.6
+            let dragged = abs(t.y) > 22 && abs(t.y) > abs(t.x) * 1.2          // a tap that wobbles must not move the number row
+            let flicked = g.state == .ended && abs(t.y) > 14 && abs(v.y) > 350 && abs(v.y) > abs(v.x) * 1.2
             if dragged || flicked { panFired = true; fire(down: dragged ? t.y > 0 : v.y > 0) }
         default: break
         }
     }
 
     /// Two recognizers (pan and swipe) watch the same gesture so a quick flick is never missed; only the first counts.
-    @objc private func swiped(_ g: UISwipeGestureRecognizer) { if g.state == .ended { fire(down: g.direction == .down) } }
+    @objc private func swiped(_ g: UISwipeGestureRecognizer) { if g.state == .ended, g.location(in: self).y > -1 { fire(down: g.direction == .down) } }
     private func fire(down: Bool) {
         guard Date().timeIntervalSince(lastSwipe) > 0.3 else { return }
         lastSwipe = Date(); onSwipe?(down)
