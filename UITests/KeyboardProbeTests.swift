@@ -68,7 +68,7 @@ final class KeyboardProbeTests: XCTestCase {
 
     private func openKeyboard() -> (XCUIApplication, XCUIElement) {
         let app = XCUIApplication(); app.launch()
-        let field = app.textFields["tryfield"]
+        let field = app.descendants(matching: .any)["tryfield"]
         XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap()
         // Long-press the globe and choose KeyStone from the input-mode list.
         let globe = app.buttons["Next keyboard"]
