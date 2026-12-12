@@ -242,7 +242,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     /// Emoji, clipboard and writing panels are no taller than the keyboard they replace.
     var panelMinHeight: CGFloat { isPad ? 340 : (compact ? 200 : 262) }
     /// Asks iOS not to hold back touches near the screen edges, so P and A register as quickly as the middle keys.
-    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { [] }   // was .all (build 23); removed to test whether the deferral gates touches
     private var rowHeight: CGFloat { isPad ? 64 : (compact ? 33 : 54) }
     private var returnInfo: (title: String, accent: Bool) {
         switch proxy.returnKeyType ?? .default {
