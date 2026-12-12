@@ -37,6 +37,27 @@ final class SettingsPanel: UIView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
+    private var accentPickerOpen = false
+    private func accentSliders() -> UIView {
+        var h: CGFloat = 0, sa: CGFloat = 0, br: CGFloat = 0, al: CGFloat = 0
+        CustomTheme.color(s.accentHex ?? 0x0A84FF).getHue(&h, saturation: &sa, brightness: &br, alpha: &al)
+        let sliders = [("Hue", h), ("Colour", sa), ("Light", br)].map { (name, v) -> (UISlider, UIStackView) in
+            let sl = UISlider(); sl.value = Float(v)
+            let l = UILabel(); l.text = name; l.font = .systemFont(ofSize: 13); l.widthAnchor.constraint(equalToConstant: 52).isActive = true
+            let row = UIStackView(arrangedSubviews: [l, sl]); row.spacing = 8; return (sl, row)
+        }
+        let (hs, ss, bs) = (sliders[0].0, sliders[1].0, sliders[2].0)
+        let apply = { [weak self] in
+            let c = UIColor(hue: CGFloat(hs.value), saturation: CGFloat(ss.value), brightness: CGFloat(bs.value), alpha: 1)
+            for x in [hs, ss, bs] { x.minimumTrackTintColor = c; x.thumbTintColor = c }
+            self?.s.accentHex = CustomTheme.hex(c)
+        }
+        for x in [hs, ss, bs] { x.addAction(UIAction { _ in apply() }, for: .valueChanged) }
+        let c = CustomTheme.color(s.accentHex ?? 0x0A84FF)
+        for x in [hs, ss, bs] { x.minimumTrackTintColor = c; x.thumbTintColor = c }
+        let stack = UIStackView(arrangedSubviews: sliders.map { $0.1 }); stack.axis = .vertical; stack.spacing = 6
+        return pad(stack)
+    }
     private func rebuild() {
         content.arrangedSubviews.forEach { $0.removeFromSuperview() }
         header("Theme")
@@ -80,12 +101,36 @@ final class SettingsPanel: UIView {
             b.addAction(UIAction { [weak self] _ in if !ProStore.cachedPro { self?.onPro?("Accent colour"); return }; self?.s.accentHex = hex; self?.rebuild() }, for: .touchUpInside)
             sw.addArrangedSubview(b)
         }
+        // A free choice: the last swatch opens hue, colour and light sliders for any accent at all.
+        let presets = Set(choices.compactMap { $0.1 })
+        let isCustomAccent = s.accentHex.map { !presets.contains($0) } ?? false
+        let cb = UIButton(type: .custom); cb.accessibilityLabel = "accent-Custom"
+        cb.widthAnchor.constraint(equalToConstant: 30).isActive = true; cb.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        cb.layer.cornerRadius = 15; cb.clipsToBounds = true
+        if isCustomAccent, let h = s.accentHex { cb.backgroundColor = CustomTheme.color(h); cb.layer.borderWidth = 3; cb.layer.borderColor = UIColor.label.cgColor }
+        else {
+            let g = CAGradientLayer(); g.type = .conic; g.frame = CGRect(x: 0, y: 0, width: 30, height: 30)
+            g.startPoint = CGPoint(x: 0.5, y: 0.5); g.endPoint = CGPoint(x: 0.5, y: 0)
+            g.colors = stride(from: 0.0, through: 1.0, by: 1.0 / 12).map { UIColor(hue: $0, saturation: 0.85, brightness: 1, alpha: 1).cgColor }
+            cb.layer.addSublayer(g)
+            let plus = UIImageView(image: UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)))
+            plus.tintColor = .white; plus.frame = CGRect(x: 8, y: 8, width: 14, height: 14); plus.isUserInteractionEnabled = false; cb.addSubview(plus)
+        }
+        cb.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            if !ProStore.cachedPro { self.onPro?("Accent colour"); return }
+            self.accentPickerOpen.toggle()
+            if self.accentPickerOpen, self.s.accentHex == nil || presets.contains(self.s.accentHex!) { self.s.accentHex = 0x0A84FF }
+            self.rebuild()
+        }, for: .touchUpInside)
+        sw.addArrangedSubview(cb)
         let swScroll = UIScrollView(); swScroll.showsHorizontalScrollIndicator = false
         sw.translatesAutoresizingMaskIntoConstraints = false; swScroll.addSubview(sw)
         swScroll.heightAnchor.constraint(equalToConstant: 40).isActive = true
         NSLayoutConstraint.activate([sw.leadingAnchor.constraint(equalTo: swScroll.contentLayoutGuide.leadingAnchor), sw.trailingAnchor.constraint(equalTo: swScroll.contentLayoutGuide.trailingAnchor),
                                      sw.topAnchor.constraint(equalTo: swScroll.contentLayoutGuide.topAnchor, constant: 4), sw.bottomAnchor.constraint(equalTo: swScroll.contentLayoutGuide.bottomAnchor)])
         content.addArrangedSubview(swScroll)
+        if accentPickerOpen, ProStore.cachedPro { content.addArrangedSubview(accentSliders()) }
         let an = UILabel(); an.font = .systemFont(ofSize: 12); an.textColor = .secondaryLabel; an.numberOfLines = 0
         an.text = "Used by the emoji menu, swipe trail, return key and highlights. Auto follows your theme."
         content.addArrangedSubview(pad(an))
