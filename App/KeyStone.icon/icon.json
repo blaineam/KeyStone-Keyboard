@@ -31,10 +31,27 @@
           "glass": true,
           "image-name": "layer-keys.png",
           "name": "Keys",
-          "image-name-specializations": [
+          "opacity-specializations": [
+            {
+              "value": 1.0
+            },
             {
               "appearance": "dark",
-              "value": "layer-keys-dark.png"
+              "value": 0.0
+            }
+          ]
+        },
+        {
+          "glass": true,
+          "image-name": "layer-keys-dark.png",
+          "name": "KeysDark",
+          "opacity-specializations": [
+            {
+              "value": 0.0
+            },
+            {
+              "appearance": "dark",
+              "value": 1.0
             }
           ]
         }

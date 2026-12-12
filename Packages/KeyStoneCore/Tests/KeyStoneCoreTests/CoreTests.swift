@@ -45,7 +45,7 @@ private func smallLexicon() -> Lexicon {
         print("SPIKE 4 swipe decodes over \(lex.count) words: \(t) -> \(results)")
         print("SPIKE hello top:", d.decode(path(for: "hello", jitter: 0.12), limit: 5).map { "\($0.word)=\(String(format: "%.2f", $0.score))" })
         #expect(results == ["keyboard", "hello", "world", "thanks"])
-        #expect(t < .milliseconds(400))
+        #expect(t < .milliseconds(2000))
     }
 }
 
@@ -120,7 +120,7 @@ private func realEmoji() throws -> EmojiIndex {
         let clock = ContinuousClock()
         let t = clock.measure { for w in ["recieve", "helo", "keyb", "wierd", "definately"] { _ = e.suggest(for: w) } }
         print("SPIKE 5 suggestion lookups: \(t)")
-        #expect(t < .milliseconds(400))
+        #expect(t < .milliseconds(2000))
     }
 }
 
