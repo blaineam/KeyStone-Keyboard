@@ -133,6 +133,9 @@ final class SettingsPanel: UIView {
         let dr = UIButton(type: .system); dr.setTitle("Reset counters", for: .normal)
         dr.addAction(UIAction { [weak self] _ in Diag.reset(); self?.rebuild() }, for: .touchUpInside)
         content.addArrangedSubview(pad(dr))
+        let cp = UIButton(type: .system); cp.setTitle("Copy typing log (paste it to the developer)", for: .normal)
+        cp.addAction(UIAction { [weak cp] _ in UIPasteboard.general.string = Diag.logText; cp?.setTitle("Copied", for: .normal) }, for: .touchUpInside)
+        content.addArrangedSubview(pad(cp))
         header("Services and privacy")
         let kl = UILabel(); kl.text = s.klipyAccepted ? "KLIPY GIF search: allowed" : "KLIPY GIF search: asks the first time you open GIFs"; kl.font = .systemFont(ofSize: 15)
         if s.klipyAccepted {

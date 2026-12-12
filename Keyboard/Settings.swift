@@ -59,11 +59,16 @@ final class Settings {
         get { NumberRow(rawValue: d.integer(forKey: "numberRowMode")) ?? .swipe }
         set { d.set(newValue.rawValue, forKey: "numberRowMode"); onChange?() }
     }
-    /// Remembered between sessions when the mode is "swipe".
-    var numberRowVisible: Bool { get { b("numberRowVisible") } set { d.set(newValue, forKey: "numberRowVisible") } }
-    var showsNumberRow: Bool {
-        switch numberRowMode { case .always: return true; case .off: return false; case .swipe: return numberRowVisible }
+    /// Remembered between sessions when the mode is "swipe": 0 hidden, 1 digits replace the toolbar, 2 digits as a row under the toolbar.
+    var numberRowLevel: Int {
+        get { d.object(forKey: "numberRowLevel") == nil ? (b("numberRowVisible") ? 2 : 0) : d.integer(forKey: "numberRowLevel") }
+        set { d.set(min(max(newValue, 0), 2), forKey: "numberRowLevel") }
     }
+    var showsNumberRow: Bool {
+        switch numberRowMode { case .always: return true; case .off: return false; case .swipe: return numberRowLevel == 2 }
+    }
+    /// Level 1: the digits take over the toolbar space.
+    var digitsInBar: Bool { numberRowMode == .swipe && numberRowLevel == 1 }
 
     // Third-party consent (per device, remembered once accepted).
     var klipyAccepted: Bool { get { b("klipyAccepted") } set { d.set(newValue, forKey: "klipyAccepted") } }

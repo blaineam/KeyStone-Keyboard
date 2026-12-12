@@ -18,6 +18,10 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
     private let undoButton = UIButton(type: .system), redoButton = UIButton(type: .system)
     private var undoWidth: NSLayoutConstraint!
     private var lastSwipe = Date.distantPast
+    private let digitStack = UIStackView()
+    private(set) var digitMode = false
+    private var undoVisible = true
+    var onDigit: ((String) -> Void)?
     private var suggestButtons: [UIButton] = []
     private var separators: [UIView] = []
     private var toolButtons: [Tool: UIButton] = [:]
@@ -45,6 +49,20 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
         NSLayoutConstraint.activate([
             undoStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4), undoWidth,
             undoStack.topAnchor.constraint(equalTo: topAnchor), undoStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+        ])
+        // Digits that take over the toolbar space (number row level 1). They type on touch-down for speed.
+        for d in "1234567890" {
+            let b = UIButton(type: .custom); b.setTitle(String(d), for: .normal)
+            b.titleLabel?.font = .systemFont(ofSize: 22, weight: .regular); b.setTitleColor(.label, for: .normal)
+            b.addAction(UIAction { [weak self] _ in self?.onDigit?(String(d)) }, for: .touchDown)
+            digitStack.addArrangedSubview(b)
+        }
+        digitStack.axis = .horizontal; digitStack.distribution = .fillEqually; digitStack.alignment = .fill
+        digitStack.translatesAutoresizingMaskIntoConstraints = false; digitStack.isHidden = true
+        addSubview(digitStack)
+        NSLayoutConstraint.activate([
+            digitStack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4), digitStack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
+            digitStack.topAnchor.constraint(equalTo: topAnchor), digitStack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
         ])
         for s in [toolStack, suggestStack] {
             s.axis = .horizontal; s.distribution = .fillEqually; s.alignment = .fill
@@ -173,18 +191,30 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
         undoButton.isEnabled = canUndo; redoButton.isEnabled = canRedo
     }
     func setUndoRedoVisible(_ v: Bool) {
-        undoStack.isHidden = !v; undoWidth.constant = v ? 88 : 0
+        undoVisible = v
+        undoStack.isHidden = !v || digitMode; undoWidth.constant = (v && !digitMode) ? 88 : 0
+    }
+    /// Number row level 1: the digits replace the toolbar and suggestions.
+    func setDigitMode(_ on: Bool) {
+        guard on != digitMode else { return }
+        digitMode = on
+        digitStack.isHidden = !on
+        toolStack.isHidden = on || showingSuggestions
+        suggestStack.isHidden = on || !showingSuggestions
+        badge.alpha = (on || showingSuggestions) ? 0 : 1
+        setUndoRedoVisible(undoVisible)
     }
     func setClipboardBadge(_ on: Bool) { badge.isHidden = !on; badge.backgroundColor = Theme.accent }
 
     func showTools() {
-        guard showingSuggestions else { return }
+        guard !digitMode, showingSuggestions else { return }
         showingSuggestions = false; shown = []
         suggestStack.isHidden = true; toolStack.isHidden = false
         badge.alpha = 1
     }
 
     func show(_ result: SuggestionResult) {
+        guard !digitMode else { return }
         guard !result.slots.isEmpty else { showTools(); return }
         shown = Array(result.slots.prefix(3))
         showingSuggestions = true

@@ -189,6 +189,7 @@ protocol KeyGridDelegate: AnyObject {
     func gridSwipe(unitPath: [CGPoint])
     func gridAlternates(for text: String) -> [String]
     func gridGlobe(view: UIView, event: UIEvent?)
+    func gridVerticalSwipe(down: Bool)       // a quick straight up or down swipe on the keys
 }
 
 /// Touch counters, kept so reliability problems can be measured on a real device instead of guessed at.
@@ -242,7 +243,17 @@ enum Diag {
             let now = ProcessInfo.processInfo.systemUptime; record("mainStall", (now - lastTick - 0.05) * 1000); lastTick = now
         }
     }
-    static func reset() { for k in ["ms.openSettings", "ms.numberRow", "ms.mainStall", "sumDx", "sumDx", "sumDy", "sumAbsDy", "edgeY", "landed", "slid", "began", "ended", "cancelled", "typed", "swipes", "swipeTaps", "lag50", "lag150", "lagMaxMs", "tapMsMax"] { d.removeObject(forKey: "diag." + k) }
+    // A ring of the most recent events, copyable from Settings, so a missed key can be traced to what happened to it.
+    private static var ring: [String] = []
+    private static let origin = ProcessInfo.processInfo.systemUptime
+    static func log(_ s: String) {
+        let t = Int((ProcessInfo.processInfo.systemUptime - origin) * 1000)
+        lock.lock(); ring.append("\(t) \(s)"); if ring.count > 400 { ring.removeFirst(100) }; lock.unlock()
+    }
+    static var logText: String { lock.lock(); defer { lock.unlock() }; return ring.joined(separator: "\n") }
+    static func reset() {
+        lock.lock(); ring.removeAll(); lock.unlock()
+        for k in ["ms.openSettings", "ms.numberRow", "ms.mainStall", "sumDx", "sumDx", "sumDy", "sumAbsDy", "edgeY", "landed", "slid", "began", "ended", "cancelled", "typed", "swipes", "swipeTaps", "lag50", "lag150", "lagMaxMs", "tapMsMax"] { d.removeObject(forKey: "diag." + k) }
         lock.lock(); counts.removeAll(); lock.unlock() }
     static var summary: String {
         "touches \(value("began")) · taps typed \(value("typed")) · cancelled \(value("cancelled")) · swipes \(value("swipes")) (\(value("swipeTaps")) read as taps)\nlate touches: \(value("lag50")) over 50 ms, \(value("lag150")) over 150 ms, worst \(value("lagMaxMs")) ms\nslowest key handler \(value("tapMsMax")) ms\nopen settings \(value("ms.openSettings")) ms · number row \(value("ms.numberRow")) ms · worst main-thread stall \(value("ms.mainStall")) ms\n"
@@ -347,7 +358,8 @@ final class KeyGrid: UIView {
             Diag.bump("began")
             let late = Int((ProcessInfo.processInfo.systemUptime - t.timestamp) * 1000)
             if late > 50 { Diag.bump("lag50") }; if late > 150 { Diag.bump("lag150") }; Diag.max("lagMaxMs", late)
-            guard let key = keyAt(p) else { continue }
+            guard let key = keyAt(p) else { Diag.log("began nokey"); continue }
+            Diag.log("down \(key.text.isEmpty ? "\(key.spec.kind)" : key.text) late=\(late)ms")
             if case .char = key.spec.kind { Diag.offset(dx: (p.x - key.frame.midX) / max(key.frame.width, 1), dy: (p.y - key.frame.midY) / max(rowHeight, 1)) }
             let track = Track(key: key, at: p, time: t.timestamp); tracks[t] = track
             key.pressed = true
@@ -436,6 +448,14 @@ final class KeyGrid: UIView {
             Diag.bump("ended")
             track.longPress?.cancel(); track.repeater?.cancel()
             track.key.pressed = false
+            // A quick, straight, long vertical stroke anywhere on the keys moves the number row instead of typing.
+            if track.mode == .pressed || track.mode == .swipe, let last = track.path.last {
+                let dx = last.x - track.start.x, dy = last.y - track.start.y
+                if abs(dy) >= 56, abs(dx) <= abs(dy) * 0.4, t.timestamp - track.t0 < 0.45, track.key.spec.kind != .delete {
+                    popup.dismiss(); endTrail(); Diag.log("vswipe \(dy > 0 ? "down" : "up") dy=\(Int(dy))")
+                    delegate?.gridVerticalSwipe(down: dy > 0); continue
+                }
+            }
             switch track.mode {
             case .pressed:
                 popup.dismiss()
@@ -461,6 +481,7 @@ final class KeyGrid: UIView {
         for t in touches {
             guard let track = tracks.removeValue(forKey: t) else { continue }
             Diag.bump("cancelled")
+            Diag.log("CANCELLED \(track.key.text)")
             track.longPress?.cancel(); track.repeater?.cancel(); track.key.pressed = false
             // iOS cancelled the touch (a system gesture or a stall). The finger meant to type, so still type.
             if track.mode == .pressed { commitTap(track) }
@@ -475,6 +496,7 @@ final class KeyGrid: UIView {
         default:
             let t0 = ProcessInfo.processInfo.systemUptime
             Diag.bump("typed")
+            Diag.log("tap \(k.text.isEmpty ? "\(k.spec.kind)" : k.text)")
             delegate?.gridTap(k.spec, text: k.text)
             Diag.max("tapMsMax", Int((ProcessInfo.processInfo.systemUptime - t0) * 1000))
         }

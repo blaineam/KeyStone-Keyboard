@@ -140,6 +140,17 @@ final class KeyboardProbeTests: XCTestCase {
         shot("fast-typing")
     }
 
+    /// A quick vertical stroke on the keys steps the number row: hidden, digits in the toolbar space, digits plus toolbar.
+    func testNumberRowKeySwipe() throws {
+        let (app, field) = openKeyboard()
+        func p(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
+        shot("nr0-start")
+        p(200, 620).press(forDuration: 0.02, thenDragTo: p(200, 700), withVelocity: .fast, thenHoldForDuration: 0); sleep(1); shot("nr1-after-down")
+        p(200, 620).press(forDuration: 0.02, thenDragTo: p(200, 700), withVelocity: .fast, thenHoldForDuration: 0); sleep(1); shot("nr2-after-down2")
+        p(200, 700).press(forDuration: 0.02, thenDragTo: p(200, 620), withVelocity: .fast, thenHoldForDuration: 0); sleep(1); shot("nr3-after-up")
+        print("PROBE field: \(field.value as? String ?? "nil")")
+    }
+
     func testPanels() throws {
         let (app, field) = openKeyboard()
         func abs(_ x: CGFloat, _ y: CGFloat) { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)).tap() }

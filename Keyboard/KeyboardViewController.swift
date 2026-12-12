@@ -81,9 +81,10 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         ])
         bar.onPick = { [weak self] in self?.pick($0) }
         bar.onTool = { [weak self] in self?.tool($0) }
-        bar.onSwipe = { [weak self] down in self?.setNumberRow(visible: !down) }
+        bar.onSwipe = { [weak self] down in self?.stepNumberRow(down: down) }
+        bar.onDigit = { [weak self] d in self?.gridTick(); self?.typeText(d) }
         bar.onLongPress = { [weak self] in self?.gridTick(); self?.showSettings() }
-        bar.onHandleTap = { [weak self] in guard let self else { return }; self.setNumberRow(visible: !self.settings.numberRowVisible) }
+        bar.onHandleTap = { [weak self] in guard let self else { return }; self.setNumberRowLevel((self.settings.numberRowLevel + 1) % 3) }
         settings.onChange = { [weak self] in self?.settingsChanged() }
         ProStore.shared.onChange = { [weak self] in self?.settingsChanged() }
         Diag.startWatchdog()
@@ -296,6 +297,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         if settings.toolClipboard { t.append(.clipboard) }
         if settings.developerPage { t += [.developer, .tab] }
         if settings.toolSettings { t.append(.settings) }
+        bar.setDigitMode(settings.digitsInBar)
         bar.setUndoRedoVisible(settings.toolUndoRedo)
         bar.setTools(t); bar.setUndoRedo(canUndo: history.canUndo, canRedo: history.canRedo)
     }
@@ -326,11 +328,27 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     }
     private func settingsChanged() { refreshAppearance(); rebuildKeys(animated: true); refreshState() }
 
-    func setNumberRow(visible: Bool) {
+    /// A swipe down opens the number row one step (digits in the toolbar space, then digits plus toolbar); a swipe up closes it.
+    func stepNumberRow(down: Bool) {
+        guard settings.numberRowMode == .swipe else { return }
+        setNumberRowLevel(settings.numberRowLevel + (down ? 1 : -1))
+    }
+    func gridVerticalSwipe(down: Bool) { stepNumberRow(down: down) }
+
+    func setNumberRowLevel(_ requested: Int) {
         let t0 = ProcessInfo.processInfo.systemUptime; defer { Diag.record("numberRow", (ProcessInfo.processInfo.systemUptime - t0) * 1000) }
-        guard settings.numberRowMode == .swipe, settings.numberRowVisible != visible else { return }
-        settings.numberRowVisible = visible       // remembered for next time
+        guard settings.numberRowMode == .swipe else { return }
+        let level = min(max(requested, 0), 2), old = settings.numberRowLevel
+        guard level != old else { return }
+        settings.numberRowLevel = level           // remembered for next time
         gridTick()
+        bar.setDigitMode(level == 1)
+        if level == 1 { scheduleSuggestions() } else if old == 1 { scheduleSuggestions() }
+        guard (old == 2) != (level == 2) else { return }     // only the digit row under the toolbar changes the keys
+        setNumberRow(visible: level == 2)
+    }
+
+    private func setNumberRow(visible: Bool) {
         // On the letters page the digit row slides in or out; the other keys just move. Other pages rebuild.
         guard page == .letters, topPanel == nil, panel == nil else { rebuildKeys(animated: true); return }
         let digits = visible ? charKeys(KeyboardData.numberRow) : []
@@ -371,6 +389,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
 
     private func updateSuggestions() {
         suggestGen += 1          // anything still being looked up is now stale
+        if settings.digitsInBar { return }
         bar.setUndoRedo(canUndo: history.canUndo, canRedo: history.canRedo)
         guard settings.suggestions, panel == nil, !isPlainField else { bar.showTools(); return }
         let token = currentToken()
@@ -486,6 +505,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         guard !token.isEmpty, !token.hasPrefix(":") else { return false }
         let corrected = pendingToken == token ? pendingResult.autocorrect : { engineLock.lock(); defer { engineLock.unlock() }; return engine.suggest(for: token, emojiSwaps: false).autocorrect }()
         guard let corrected else { return false }
+        Diag.log("autocorrect \(token.count)ch -> \(corrected.count)ch")
         replaceBeforeCursor(token, with: corrected + terminator)
         lastAutocorrect = (token, corrected, terminator)
         return true
