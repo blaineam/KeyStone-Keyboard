@@ -116,6 +116,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         SharedFlags.setAsync(SharedFlags.fullAccessKey, hasFullAccess)
+        DispatchQueue.main.async { [weak self] in self?.refreshAppearance() }     // the container exists by now
         let before = ProStore.cachedPro; ProStore.reloadTestOverride(); if before != ProStore.cachedPro { settingsChanged() }
         tailValid = false; refreshAppearance(); refreshReturnKey(); refreshState()
         if hasFullAccess, settings.clipboardAuto { clipboard.capture() }
@@ -301,6 +302,9 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     private func refreshAppearance() {
         let theme = Theme.current
         view.backgroundColor = theme.background
+        // The system container behind the keyboard (top corners, bottom strip) is coloured too, so the theme reaches the frame.
+        var host = view.superview; var depth = 0
+        while let h = host, depth < 4 { h.backgroundColor = theme.background; host = h.superview; depth += 1 }
         topEdge.isHidden = theme.background == nil
         topEdge.tint(theme.text)
         if let forced = theme.style { view.overrideUserInterfaceStyle = forced; return }
