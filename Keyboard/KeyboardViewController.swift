@@ -104,7 +104,8 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self, UITraitHorizontalSizeClass.self]) { (vc: KeyboardViewController, _) in vc.rebuildKeys(animated: false) }
         impact.prepare()
-        view.layer.masksToBounds = false          // the theme colour may reach past our edges into the system's rounded frame
+        view.layer.cornerRadius = 18; view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]; view.layer.cornerCurve = .continuous
+        view.layer.masksToBounds = true           // rounded top; the system's frame bands can't be coloured from an extension
         for (v, top) in [(extTop, true), (extBottom, false)] {
             v.isUserInteractionEnabled = false; v.translatesAutoresizingMaskIntoConstraints = false
             view.insertSubview(v, at: 0)
@@ -334,10 +335,10 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     }
     private func refreshAppearance() {
         let theme = Theme.current
-        view.backgroundColor = theme.background; extTop.backgroundColor = theme.background; extBottom.backgroundColor = theme.background
+        view.backgroundColor = theme.background; extTop.backgroundColor = nil; extBottom.backgroundColor = nil
         // The system container behind the keyboard (top corners, bottom strip) is coloured too, so the theme reaches the frame.
         var host = view.superview; var depth = 0
-        while let h = host, depth < 8 { h.backgroundColor = theme.background; h.clipsToBounds = false; h.layer.masksToBounds = false; host = h.superview; depth += 1 }
+        while let h = host, depth < 8 { h.backgroundColor = theme.background; host = h.superview; depth += 1 }
         topEdge.isHidden = true            // no edge blur: panels use glass headers instead
         bar.applyTheme()
         topEdge.tint(theme.text)
