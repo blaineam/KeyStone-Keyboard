@@ -333,10 +333,32 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
             }
         } }
     }
+    /// Colours every view around the keyboard that draws the grey frame (strip above, band below), and logs what is there.
+    private var loggedFrame = false
+    private func paintFrame(_ theme: KeyTheme) {
+        guard let window = view.window else { return }
+        var ours = Set<ObjectIdentifier>(); var v: UIView? = view
+        while let x = v { ours.insert(ObjectIdentifier(x)); v = x.superview }          // ancestors
+        func inside(_ x: UIView) -> Bool { var u: UIView? = x; while let y = u { if y === view { return true }; u = y.superview }; return false }
+        var n = 0
+        func walk(_ x: UIView, _ d: Int) {
+            if x === view { return }
+            let isAncestor = ours.contains(ObjectIdentifier(x))
+            if !loggedFrame, n < 40 { n += 1; Diag.log("frame \(String(repeating: " ", count: d))\(type(of: x)) \(Int(x.frame.minY))+\(Int(x.frame.height)) a=\(String(format: "%.1f", x.alpha))") }
+            if !inside(x) {
+                if let fx = x as? UIVisualEffectView { if !isAncestor { fx.alpha = theme.background == nil ? 1 : 0 } }
+                else if theme.background != nil || x.backgroundColor != nil { x.backgroundColor = theme.background }
+            }
+            for c in x.subviews { walk(c, d + 1) }
+        }
+        walk(window, 0)
+        loggedFrame = true
+    }
     private func refreshAppearance() {
         let theme = Theme.current
         view.backgroundColor = theme.background; extTop.backgroundColor = nil; extBottom.backgroundColor = nil
         // The system container behind the keyboard (top corners, bottom strip) is coloured too, so the theme reaches the frame.
+        paintFrame(theme)
         var host = view.superview; var depth = 0
         while let h = host, depth < 8 { h.backgroundColor = theme.background; host = h.superview; depth += 1 }
         topEdge.isHidden = true            // no edge blur: panels use glass headers instead
