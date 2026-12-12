@@ -198,7 +198,7 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
     private func buildConsent() {
         consent.backgroundColor = .clear
         consentText.numberOfLines = 0; consentText.textAlignment = .center; consentText.font = .systemFont(ofSize: 13)
-        consentText.text = "GIF search is provided by KLIPY, a third party. When you search, your search words and your IP address go to KLIPY, under KLIPY’s Terms of Service and Privacy Policy (klipy.com). Nothing else you type is sent."
+        consentText.text = "GIF search is provided by KLIPY, a third party. When you search, your search words and your IP address go to KLIPY, under KLIPY’s Terms of Service and Privacy Policy (klipy.com). Nothing else you type is sent. KeyStone is independently developed and is not affiliated with or endorsed by KLIPY."
         var a = UIButton.Configuration.filled(); a.title = "Allow"; a.baseBackgroundColor = Theme.accent; a.baseForegroundColor = Theme.onAccent; allowButton.configuration = a
         var l = UIButton.Configuration.gray(); l.title = "Not now"; laterButton.configuration = l
         allowButton.addAction(UIAction { [weak self] _ in self?.accept() }, for: .touchUpInside)
