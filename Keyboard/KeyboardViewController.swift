@@ -87,6 +87,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         settings.onChange = { [weak self] in self?.settingsChanged() }
         ProStore.shared.onChange = { [weak self] in self?.settingsChanged() }
         Diag.startWatchdog()
+        registerForTraitChanges([UITraitVerticalSizeClass.self]) { (self: KeyboardViewController, _) in self.rebuildKeys(animated: false) }   // landscape uses shorter rows
         ProStore.shared.start()
         for (dir, _) in [(UISwipeGestureRecognizer.Direction.left, 0), (.right, 1)] {
             let g = UISwipeGestureRecognizer(target: self, action: #selector(threeFingerSwipe(_:)))
@@ -175,7 +176,8 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     // MARK: Layout
 
     private var isPad: Bool { traitCollection.userInterfaceIdiom == .pad }
-    private var rowHeight: CGFloat { isPad ? 64 : (traitCollection.verticalSizeClass == .compact ? 40 : 54) }
+    private var compact: Bool { !isPad && traitCollection.verticalSizeClass == .compact }
+    private var rowHeight: CGFloat { isPad ? 64 : (compact ? 33 : 54) }
     private var returnInfo: (title: String, accent: Bool) {
         switch proxy.returnKeyType ?? .default {
         case .go: return ("Go", true); case .search, .google, .yahoo: return ("Search", true); case .send: return ("Send", true)
@@ -269,7 +271,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         grid.letterRowOffset = (page == .letters && settings.showsNumberRow && !isNumericPad) ? 1 : 0
         for r in rows { for k in r.1 { k.twoTone = settings.twoTone } }
         grid.setRows(rows.map { (indent: $0.0, keys: $0.1) })
-        barHeight.constant = topPanel != nil ? 172 : (isPad ? 52 : 44)
+        barHeight.constant = topPanel != nil ? 172 : (isPad ? 52 : (compact ? 32 : 44))
         bar.setHandleVisible(settings.numberRowMode == .swipe)
         applyTools()
         let total = max(barHeight.constant + CGFloat(rows.count) * rowHeight + 6, panel != nil ? 300 : 0)   // panels keep their height when settings change under them
@@ -360,6 +362,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     private var pendingToken = ""
 
     private func updateSuggestions() {
+        suggestGen += 1          // anything still being looked up is now stale
         bar.setUndoRedo(canUndo: history.canUndo, canRedo: history.canRedo)
         guard settings.suggestions, panel == nil, !isPlainField else { bar.showTools(); return }
         let token = currentToken()
@@ -368,11 +371,23 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
             pendingResult = SuggestionResult(); pendingToken = ""; bar.showTools(); return
         }
         guard let engine else { bar.showTools(); return }
-        var r = engine.suggest(for: token, emojiSwaps: settings.emojiSwaps)
-        if proxy.autocorrectionType == .no || !settings.autocorrect { r.autocorrect = nil }
-        pendingResult = r; pendingToken = token
-        bar.show(r)
+        // The lookup runs off the main thread so a tap is never kept waiting; only the newest result is shown.
+        let gen = suggestGen, swaps = settings.emojiSwaps
+        let noCorrect = proxy.autocorrectionType == .no || !settings.autocorrect
+        suggestQueue.async { [weak self] in
+            guard let self else { return }
+            self.engineLock.lock(); var r = engine.suggest(for: token, emojiSwaps: swaps); self.engineLock.unlock()
+            if noCorrect { r.autocorrect = nil }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, gen == self.suggestGen else { return }
+                self.pendingResult = r; self.pendingToken = token
+                self.bar.show(r)
+            }
+        }
     }
+    private let suggestQueue = DispatchQueue(label: "keystone.suggest", qos: .userInitiated)
+    private let engineLock = NSLock()
+    private var suggestGen = 0
 
     private func currentToken() -> String {
         let before = ctxBefore()
@@ -461,7 +476,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         guard settings.autocorrect, typingAllowed, !tokenEdited, let engine else { return false }
         let token = currentToken()
         guard !token.isEmpty, !token.hasPrefix(":") else { return false }
-        let corrected = pendingToken == token ? pendingResult.autocorrect : engine.suggest(for: token, emojiSwaps: false).autocorrect
+        let corrected = pendingToken == token ? pendingResult.autocorrect : { engineLock.lock(); defer { engineLock.unlock() }; return engine.suggest(for: token, emojiSwaps: false).autocorrect }()
         guard let corrected else { return false }
         replaceBeforeCursor(token, with: corrected + terminator)
         lastAutocorrect = (token, corrected, terminator)
@@ -470,7 +485,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     private func learnCurrentToken() {
         let token = currentToken()
         guard let engine, !isPlainField, token.count >= 2, !token.hasPrefix(":"), !engine.isKnown(token) else { return }
-        engine.user.learn(token); learnedSinceSave += 1
+        engineLock.lock(); engine.user.learn(token); engineLock.unlock(); learnedSinceSave += 1
         if learnedSinceSave >= 20 { saveLearning() }
     }
 
