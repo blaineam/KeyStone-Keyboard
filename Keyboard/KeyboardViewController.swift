@@ -464,7 +464,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         suggestWork?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.updateSuggestions() }
         suggestWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.07, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: w)   // only when typing pauses, never between fast keystrokes
     }
     private var pendingToken = ""
 
