@@ -18,6 +18,14 @@ final class TopEdgeView: UIView {
     }
     override func layoutSubviews() { super.layoutSubviews(); line.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1 / max(traitCollection.displayScale, 1)) }
 }
+/// iOS 26 fades the edges of scroll views under bars, which showed up as a blurry strip at the top of every panel.
+func hideScrollEdgeEffects(in view: UIView) {
+    if #available(iOS 26.0, *), let sv = view as? UIScrollView {
+        sv.topEdgeEffect.isHidden = true; sv.bottomEdgeEffect.isHidden = true
+        sv.leftEdgeEffect.isHidden = true; sv.rightEdgeEffect.isHidden = true
+    }
+    for v in view.subviews { hideScrollEdgeEffects(in: v) }
+}
 final class PassthroughView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
 }
@@ -773,6 +781,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
             v.topAnchor.constraint(equalTo: belowBar ? bar.bottomAnchor : view.topAnchor), v.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         panel = v
+        hideScrollEdgeEffects(in: v); DispatchQueue.main.async { hideScrollEdgeEffects(in: v) }
         if !belowBar { bar.isHidden = true }
         grid.isHidden = true
     }
@@ -784,6 +793,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         NSLayoutConstraint.activate([v.leadingAnchor.constraint(equalTo: view.leadingAnchor), v.trailingAnchor.constraint(equalTo: view.trailingAnchor),
                                      v.topAnchor.constraint(equalTo: view.topAnchor), bottom])
         topPanel = v; bar.isHidden = true
+        hideScrollEdgeEffects(in: v); DispatchQueue.main.async { hideScrollEdgeEffects(in: v) }
         shift = .off; autoShifted = false
         rebuildKeys(animated: true)
     }
