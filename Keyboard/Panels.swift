@@ -63,7 +63,7 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
         // The search "field" is a button: it opens the search view, where the keyboard's keys type into a real-looking field.
         let fieldBtn = UIButton(type: .system)
         var fc: UIButton.Configuration
-        if #available(iOS 26.0, *) { fc = .glass() } else { fc = .gray() }
+        fc = .gray()
         fc.title = "Search Emoji"; fc.image = UIImage(systemName: "magnifyingglass"); fc.imagePadding = 8
         fc.baseForegroundColor = .secondaryLabel; fc.cornerStyle = .capsule
         fc.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)
@@ -108,10 +108,15 @@ final class EmojiPanel: UIView, UICollectionViewDataSource, UICollectionViewDele
         highlightTab(0)
         collection.contentInsetAdjustmentBehavior = .never
         self.fieldButton = fieldBtn
-        addSubview(fieldBtn)                  // floats above the grid, which scrolls underneath its glass
+        let hdr = UIView(); hdr.backgroundColor = Theme.panelHeader; hdr.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(hdr); self.headerBacking = hdr
+        NSLayoutConstraint.activate([hdr.topAnchor.constraint(equalTo: topAnchor), hdr.leadingAnchor.constraint(equalTo: leadingAnchor), hdr.trailingAnchor.constraint(equalTo: trailingAnchor),
+                                     hdr.bottomAnchor.constraint(equalTo: fieldBtn.bottomAnchor, constant: 6)])
+        addSubview(fieldBtn)                  // sits on a solid strip; the grid scrolls cleanly underneath
     }
     required init?(coder: NSCoder) { fatalError() }
     private var fieldButton: UIButton?
+    private var headerBacking: UIView?
     private var lastInset: CGFloat = -1
     override func layoutSubviews() {
         super.layoutSubviews()

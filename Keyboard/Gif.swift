@@ -96,9 +96,8 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
     private let consent = UIView()
     private let chips = UIScrollView(), chipStack = UIStackView()
     private let header: UIVisualEffectView = {
-        // A thick material, not clear glass: clear glass refracts the colourful GIFs underneath and smears the controls.
-        let v = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial)); v.clipsToBounds = true; v.layer.cornerRadius = 22
-        v.contentView.backgroundColor = UIColor.systemBackground.withAlphaComponent(0.55); return v
+        // Solid, so the GIFs scroll up and disappear behind it with a clean edge (no blur or refraction).
+        let v = UIVisualEffectView(effect: nil); v.contentView.backgroundColor = Theme.panelHeader; return v
     }()
     private var chipsHeight: NSLayoutConstraint!
     private var chipsBottom: NSLayoutConstraint?
@@ -141,9 +140,9 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
         let chipsBottom = chips.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: 0)
         self.chipsBottom = chipsBottom
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor, constant: 6), header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8), header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            row.topAnchor.constraint(equalTo: header.topAnchor, constant: 6), row.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: m - 4),
-            row.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -(m - 4)), row.heightAnchor.constraint(equalToConstant: PanelMetrics.field - 4),
+            header.topAnchor.constraint(equalTo: topAnchor), header.leadingAnchor.constraint(equalTo: leadingAnchor), header.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.topAnchor.constraint(equalTo: header.topAnchor, constant: 10), row.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: m),
+            row.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -m), row.heightAnchor.constraint(equalToConstant: PanelMetrics.field),
             chips.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 6), chips.leadingAnchor.constraint(equalTo: header.leadingAnchor), chips.trailingAnchor.constraint(equalTo: header.trailingAnchor), chipsHeight, chipsBottom,
             collection.topAnchor.constraint(equalTo: topAnchor), collection.leadingAnchor.constraint(equalTo: leadingAnchor), collection.trailingAnchor.constraint(equalTo: trailingAnchor),
             collection.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
@@ -162,7 +161,7 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
     private var lastInset: CGFloat = -1
     override func layoutSubviews() {
         super.layoutSubviews()
-        let inset = header.frame.maxY + 6
+        let inset = header.frame.maxY + 4
         if abs(inset - lastInset) > 0.5 {
             let atTop = lastInset < 0 || collection.contentOffset.y <= -lastInset + 1 || collection.contentOffset.x <= 0
             lastInset = inset
@@ -185,7 +184,7 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
     func setExpanded(_ on: Bool) {
         guard on != expanded else { return }
         expanded = on
-        chipsHeight.constant = on ? 30 : 0; chipsBottom?.constant = on ? -8 : 0
+        chipsHeight.constant = on ? 30 : 0; chipsBottom?.constant = on ? -8 : -6
         collection.setCollectionViewLayout(Self.layout(expanded: on), animated: false)
         collection.reloadData(); chips.isHidden = !on
         setNeedsLayout(); layoutIfNeeded()

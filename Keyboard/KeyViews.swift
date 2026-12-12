@@ -77,8 +77,21 @@ final class KeyView: UIView {
     }
     func setText(_ t: String) { text = t; if case .char = spec.kind { label.text = t } }
 
+    private var glass: UIVisualEffectView?
+    /// Translucent keys (Pro) sit on real Liquid Glass on iOS 26 and later; only built when the setting is in use.
+    private func refreshGlass() {
+        let want: Bool
+        if #available(iOS 26.0, *) { want = Theme.keyAlpha < 1 && spec.role != .accent } else { want = false }
+        if want, glass == nil, #available(iOS 26.0, *) {
+            let g = UIVisualEffectView(effect: UIGlassEffect())
+            g.isUserInteractionEnabled = false; g.clipsToBounds = true; g.layer.cornerRadius = 6
+            face.insertSubview(g, at: 0); glass = g; g.frame = face.bounds
+        }
+        glass?.isHidden = !want
+    }
     private func refreshColors() {
         let dark = traitCollection.userInterfaceStyle == .dark
+        refreshGlass()
         face.backgroundColor = Theme.fill(spec.role, pressed: pressed, dark: dark, twoTone: twoTone)
         let fg = Theme.text(spec.role, dark: dark)
         label.textColor = fg; icon.tintColor = fg
@@ -91,6 +104,7 @@ final class KeyView: UIView {
         face.frame = faceFrame
         label.frame = faceFrame.insetBy(dx: 2, dy: 0); icon.frame = faceFrame.insetBy(dx: 4, dy: 8)
         face.layer.shadowPath = UIBezierPath(roundedRect: face.bounds, cornerRadius: 6).cgPath
+        glass?.frame = face.bounds
     }
 }
 

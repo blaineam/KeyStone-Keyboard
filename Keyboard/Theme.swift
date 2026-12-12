@@ -39,6 +39,11 @@ enum Theme {
         if current.id == "custom" { return current.accent }
         return (ProStore.cachedPro ? Settings.shared.accentHex.map(CustomTheme.color) : nil) ?? current.accent
     }
+    /// A solid backdrop for panel headers that content scrolls underneath, matching the keyboard's own tone.
+    static var panelHeader: UIColor {
+        if let bg = current.background { return bg }
+        return UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.14, alpha: 1) : UIColor(red: 0.82, green: 0.84, blue: 0.86, alpha: 1) }
+    }
     /// Toolbar and panel glyphs: readable on whatever background the theme has, regardless of the system light/dark setting.
     static var iconColor: UIColor {
         let t = current
