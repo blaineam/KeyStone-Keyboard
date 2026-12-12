@@ -95,7 +95,13 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
     private let collection: UICollectionView
     private let consent = UIView()
     private let chips = UIScrollView(), chipStack = UIStackView()
+    private let header: UIVisualEffectView = {
+        let fx: UIVisualEffect
+        if #available(iOS 26.0, *) { fx = UIGlassEffect() } else { fx = UIBlurEffect(style: .systemThinMaterial) }
+        let v = UIVisualEffectView(effect: fx); v.clipsToBounds = true; v.layer.cornerRadius = 22; return v
+    }()
     private var chipsHeight: NSLayoutConstraint!
+    private var chipsBottom: NSLayoutConstraint?
     private var items: [GifItem] = []
     private var query = ""
     private var selectedChip: String? = "trending"
@@ -116,7 +122,9 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
         field.onClear = { [weak self] in self?.query = ""; self?.selectChip("trending") }
         let tap = UITapGestureRecognizer(target: self, action: #selector(fieldTapped)); tap.cancelsTouchesInView = false
         field.addGestureRecognizer(tap)
-        for v in [row, chips, collection, status, consent] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [collection, status, consent, header] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        for v in [row, chips] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; header.contentView.addSubview(v) }
+        collection.contentInsetAdjustmentBehavior = .never
         chips.showsHorizontalScrollIndicator = false; chips.clipsToBounds = true
         chipStack.axis = .horizontal; chipStack.spacing = 8; chipStack.translatesAutoresizingMaskIntoConstraints = false; chips.addSubview(chipStack)
         NSLayoutConstraint.activate([chipStack.leadingAnchor.constraint(equalTo: chips.contentLayoutGuide.leadingAnchor, constant: PanelMetrics.inset),
@@ -129,14 +137,18 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
         status.text = Self.hint
         let m = PanelMetrics.inset
         chipsHeight = chips.heightAnchor.constraint(equalToConstant: 0)
+        // The search field and chips float on a glass pill; the GIFs scroll underneath it.
+        let chipsBottom = chips.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: 0)
+        self.chipsBottom = chipsBottom
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: topAnchor, constant: 10), row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: m),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -m), row.heightAnchor.constraint(equalToConstant: PanelMetrics.field),
-            chips.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 8), chips.leadingAnchor.constraint(equalTo: leadingAnchor), chips.trailingAnchor.constraint(equalTo: trailingAnchor), chipsHeight,
-            collection.topAnchor.constraint(equalTo: chips.bottomAnchor, constant: 8), collection.leadingAnchor.constraint(equalTo: leadingAnchor), collection.trailingAnchor.constraint(equalTo: trailingAnchor),
+            header.topAnchor.constraint(equalTo: topAnchor, constant: 6), header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8), header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            row.topAnchor.constraint(equalTo: header.topAnchor, constant: 6), row.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: m - 4),
+            row.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -(m - 4)), row.heightAnchor.constraint(equalToConstant: PanelMetrics.field - 4),
+            chips.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 6), chips.leadingAnchor.constraint(equalTo: header.leadingAnchor), chips.trailingAnchor.constraint(equalTo: header.trailingAnchor), chipsHeight, chipsBottom,
+            collection.topAnchor.constraint(equalTo: topAnchor), collection.leadingAnchor.constraint(equalTo: leadingAnchor), collection.trailingAnchor.constraint(equalTo: trailingAnchor),
             collection.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -4),
             status.leadingAnchor.constraint(equalTo: leadingAnchor), status.trailingAnchor.constraint(equalTo: trailingAnchor), status.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6), status.heightAnchor.constraint(equalToConstant: 14),
-            consent.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 6), consent.leadingAnchor.constraint(equalTo: leadingAnchor), consent.trailingAnchor.constraint(equalTo: trailingAnchor), consent.bottomAnchor.constraint(equalTo: bottomAnchor),
+            consent.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6), consent.leadingAnchor.constraint(equalTo: leadingAnchor), consent.trailingAnchor.constraint(equalTo: trailingAnchor), consent.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         refreshSearchLabel()
         buildConsent()
@@ -146,6 +158,18 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
         else { consent.isHidden = false; status.isHidden = true }
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    private var lastInset: CGFloat = -1
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let inset = header.frame.maxY + 6
+        if abs(inset - lastInset) > 0.5 {
+            let atTop = lastInset < 0 || collection.contentOffset.y <= -lastInset + 1 || collection.contentOffset.x <= 0
+            lastInset = inset
+            collection.contentInset.top = inset; collection.verticalScrollIndicatorInsets.top = inset
+            if atTop { collection.setContentOffset(CGPoint(x: expanded ? 0 : collection.contentOffset.x, y: expanded ? -inset : 0), animated: false) }
+        }
+    }
 
     private static let hint = "Tap a GIF to copy it, then paste · Powered by KLIPY"
 
@@ -161,10 +185,11 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
     func setExpanded(_ on: Bool) {
         guard on != expanded else { return }
         expanded = on
-        chipsHeight.constant = on ? 30 : 0
+        chipsHeight.constant = on ? 30 : 0; chipsBottom?.constant = on ? -8 : 0
         collection.setCollectionViewLayout(Self.layout(expanded: on), animated: false)
-        collection.reloadData(); collection.setContentOffset(.zero, animated: false)
-        chips.isHidden = !on
+        collection.reloadData(); chips.isHidden = !on
+        setNeedsLayout(); layoutIfNeeded()
+        collection.setContentOffset(CGPoint(x: 0, y: on ? -collection.contentInset.top : 0), animated: false)
     }
     @objc private func fieldTapped() { if expanded { onLayoutRequest?(false) } }
 
@@ -243,6 +268,8 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
         }
     }
 
+    private func resetScroll() { collection.setContentOffset(CGPoint(x: 0, y: expanded ? -collection.contentInset.top : 0), animated: false) }
+
     private func scheduleSearch(delay: Int) {
         searchTask?.cancel()
         searchTask = Task { @MainActor [weak self] in
@@ -254,7 +281,7 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
     private func load() {
         guard hasFullAccess else { return }
         if selectedChip == "recent" {
-            items = Settings.shared.recentGifs; collection.reloadData(); collection.setContentOffset(.zero, animated: false)
+            items = Settings.shared.recentGifs; collection.reloadData(); resetScroll()
             status.text = Self.hint; return
         }
         guard let client else { return }
@@ -264,7 +291,7 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
             do {
                 let r = q.isEmpty ? try await client.trending() : try await client.search(q)
                 guard let self, !Task.isCancelled else { return }
-                self.items = r; self.collection.reloadData(); self.collection.setContentOffset(.zero, animated: false)
+                self.items = r; self.collection.reloadData(); self.resetScroll()
                 self.status.text = r.isEmpty ? "No GIFs found" : Self.hint
             } catch { if !Task.isCancelled { self?.status.text = "Couldn’t reach KLIPY" } }
         }
@@ -279,7 +306,7 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
             let w = floor((cv.bounds.width - 24 - 6) / 2)
             return CGSize(width: w, height: min(max(w / aspect, 80), 170))
         }
-        let h = min(max(cv.bounds.height - 4, 50), 74)        // small, so more of them fit while typing
+        let h = min(max(cv.bounds.height - cv.contentInset.top - 4, 50), 74)        // small, so more of them fit while typing
         return CGSize(width: min(max(h * aspect, 50), 150), height: h)
     }
     func collectionView(_ cv: UICollectionView, cellForItemAt ip: IndexPath) -> UICollectionViewCell {

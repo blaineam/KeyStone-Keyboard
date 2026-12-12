@@ -395,7 +395,6 @@ final class AIPanel: UIView {
 // MARK: - Controller glue
 
 extension KeyboardViewController {
-    private static let panelHeight: CGFloat = 300
     func showEmojiPanel() {
         guard let emojiIndex else { return }
         let p = EmojiPanel(index: emojiIndex, recents: Settings.shared.recentEmoji)
@@ -403,7 +402,7 @@ extension KeyboardViewController {
         p.onSearch = { [weak self] in self?.dismissPanel(); self?.showEmojiSearch() }
         p.onDelete = { [weak self] in self?.gridDelete() }
         p.onInsert = { [weak self] e in self?.gridTick(); self?.insertFromPanel(e); self?.remember(emoji: e) }
-        present(p, minHeight: Self.panelHeight)
+        present(p, minHeight: panelMinHeight)
     }
     func showEmojiSearch() {
         guard let emojiIndex else { return }
@@ -421,14 +420,14 @@ extension KeyboardViewController {
         let p = ClipboardPanel(store: clipboard, hasFullAccess: hasFullAccess)
         p.onClose = { [weak self] in self?.dismissPanel() }
         p.onInsert = { [weak self] t in self?.gridTick(); self?.insertFromPanel(t) }
-        present(p, minHeight: Self.panelHeight)
+        present(p, minHeight: panelMinHeight)
     }
     func showAIPanel() {
         let (text, selected) = aiSource()
         let p = AIPanel(source: text, selected: selected)
         p.onClose = { [weak self] in self?.dismissPanel() }
         p.onApply = { [weak self] result in self?.replaceAISource(with: result, selected: selected); self?.dismissPanel() }
-        present(p, minHeight: Self.panelHeight)
+        present(p, minHeight: panelMinHeight)
     }
     func showGifPanel() {
         let p = GifPanel(client: KlipyClient(), hasFullAccess: hasFullAccess, accepted: Settings.shared.klipyAccepted)

@@ -187,6 +187,8 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
 
     private var isPad: Bool { traitCollection.userInterfaceIdiom == .pad }
     private var compact: Bool { !isPad && traitCollection.verticalSizeClass == .compact }
+    /// Emoji, clipboard and writing panels are no taller than the keyboard they replace.
+    var panelMinHeight: CGFloat { isPad ? 340 : (compact ? 200 : 262) }
     private var rowHeight: CGFloat { isPad ? 64 : (compact ? 33 : 54) }
     private var returnInfo: (title: String, accent: Bool) {
         switch proxy.returnKeyType ?? .default {
@@ -281,10 +283,10 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         grid.letterRowOffset = (page == .letters && settings.showsNumberRow && !isNumericPad && topPanel == nil) ? 1 : 0
         for r in rows { for k in r.1 { k.twoTone = settings.twoTone } }
         grid.setRows(rows.map { (indent: $0.0, keys: $0.1) })
-        barHeight.constant = topPanel != nil ? 172 : (isPad ? 52 : (compact ? 32 : 44))
+        barHeight.constant = topPanel != nil ? (compact ? 96 : 134) : (isPad ? 52 : (compact ? 32 : 44))
         bar.setHandleVisible(settings.numberRowMode == .swipe)
         applyTools()
-        let total = max(barHeight.constant + CGFloat(rows.count) * rowHeight + 6, panel != nil ? 300 : 0)   // panels keep their height when settings change under them
+        let total = max(barHeight.constant + CGFloat(rows.count) * rowHeight + 6, panel != nil ? panelMinHeight : 0)   // panels keep their height when settings change under them
         if animated && heightConstraint.constant != total {
             heightConstraint.constant = total
             UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) { self.view.superview?.layoutIfNeeded(); self.view.layoutIfNeeded() }
@@ -318,7 +320,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         // The system container behind the keyboard (top corners, bottom strip) is coloured too, so the theme reaches the frame.
         var host = view.superview; var depth = 0
         while let h = host, depth < 4 { h.backgroundColor = theme.background; host = h.superview; depth += 1 }
-        topEdge.isHidden = theme.background == nil
+        topEdge.isHidden = true            // no edge blur: panels use glass headers instead
         bar.applyTheme()
         topEdge.tint(theme.text)
         if let forced = theme.style { view.overrideUserInterfaceStyle = forced; return }
@@ -465,6 +467,25 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         proxy.insertText(s)
         if tailValid { tail += s; if tail.count > 240 { tail = String(tail.suffix(180)) } }
         lastLocalEdit = Date()
+        scheduleHostCheck()
+    }
+    /// Half a second after the last edit, compares what we think we typed with what the host app actually holds.
+    /// A difference means the host dropped or reordered input, which the typing log records.
+    private var hostCheck: DispatchWorkItem?
+    private func scheduleHostCheck() {
+        hostCheck?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, self.tailValid, Date().timeIntervalSince(self.lastLocalEdit) > 0.4 else { return }
+            let host = self.textDocumentProxy.documentContextBeforeInput ?? ""
+            let n = min(12, min(host.count, self.tail.count))
+            guard n > 0 else { return }
+            if host.suffix(n) != self.tail.suffix(n) {
+                Diag.bump("hostMismatch"); Diag.log("HOST DIFFERS local=\"\(self.tail.suffix(n))\" host=\"\(host.suffix(n))\"")
+                self.tail = host; self.tailValid = true            // trust the host from here
+            }
+        }
+        hostCheck = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: w)
     }
     private func del(invalidate: Bool = false) {
         proxy.deleteBackward()
@@ -774,6 +795,8 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         let c = on ? v.bottomAnchor.constraint(equalTo: view.bottomAnchor) : v.bottomAnchor.constraint(equalTo: grid.topAnchor)
         c.isActive = true; topBottom = c
         grid.isHidden = on
+        // With the keys hidden the keyboard shrinks to a normal keyboard height; with them back it grows to hold both.
+        heightConstraint.constant = on ? panelMinHeight : barHeight.constant + CGFloat(grid.rows.count) * rowHeight + 6
         UIView.animate(withDuration: 0.2) { self.view.layoutIfNeeded() }
     }
     func dismissTopPanel() {
