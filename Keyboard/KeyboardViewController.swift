@@ -109,7 +109,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
             v.isUserInteractionEnabled = false; v.translatesAutoresizingMaskIntoConstraints = false
             view.insertSubview(v, at: 0)
             NSLayoutConstraint.activate([v.leadingAnchor.constraint(equalTo: view.leadingAnchor), v.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-                                         v.heightAnchor.constraint(equalToConstant: top ? 60 : 200),
+                                         { let h = v.heightAnchor.constraint(equalToConstant: top ? 0 : 200); if top { extTopHeight = h }; return h }(),
                                          top ? v.bottomAnchor.constraint(equalTo: view.topAnchor) : v.topAnchor.constraint(equalTo: view.bottomAnchor)])
         }
         topEdge.isUserInteractionEnabled = false; topEdge.translatesAutoresizingMaskIntoConstraints = false
@@ -133,8 +133,26 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         themeFade.locations = [0, NSNumber(value: Double(1 - 12 / h)), 1]
         themeBack.layer.mask = themeFade
     }
-    override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); CATransaction.begin(); CATransaction.setDisableActions(true); layoutThemeFade(); CATransaction.commit() }
+    override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); CATransaction.begin(); CATransaction.setDisableActions(true); layoutThemeFade(); CATransaction.commit(); fitTopExtension() }
     private let extTop = UIView(), extBottom = UIView()
+    private var extTopHeight: NSLayoutConstraint?
+    /// iOS leaves a strip between the top of its rounded keyboard container and the top of our view. On a coloured theme that
+    /// strip is filled by a view of ours that reaches up exactly as far as the container does, so the colour runs to the
+    /// container's rounded top and never over the app above it.
+    private func fitTopExtension() {
+        guard let w = view.window else { return }
+        let mine = view.convert(view.bounds, to: w)
+        var gap: CGFloat = 0, between: [UIView] = [], v = view.superview, d = 0
+        while let x = v, d < 10, !(x is UIWindow) {
+            let r = x.convert(x.bounds, to: w)
+            if r.minY < mine.minY - 0.5 { let g = mine.minY - r.minY; if g <= 48 { gap = g }; break }
+            between.append(x); v = x.superview; d += 1
+        }
+        let on = gap > 0 && Theme.current.background != nil
+        if on { for x in between { x.clipsToBounds = false; x.layer.masksToBounds = false } }
+        extTop.backgroundColor = on ? Theme.current.background : nil
+        if extTopHeight?.constant != gap { extTopHeight?.constant = gap; Diag.log("GEOM top strip \(Int(gap))pt, \(between.count) views between") }
+    }
     /// Another app (or this field) copied something. With auto-save on we read it now; otherwise just flag it.
     private func pasteboardChanged() {
         if hasFullAccess, settings.clipboardAuto, panel == nil { clipboard.capture() }
@@ -397,7 +415,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         themeBack.backgroundColor = theme.background; themeBack.isHidden = theme.background == nil
         layoutThemeFade()
         grid.backgroundColor = touchable; bar.backgroundColor = touchable
-        extTop.backgroundColor = nil; extBottom.backgroundColor = nil
+        extBottom.backgroundColor = nil; fitTopExtension()
         // The system container behind the keyboard (top corners, bottom strip) is coloured too, so the theme reaches the frame.
         var host = view.superview; var depth = 0
         while let h = host, depth < 8 { h.backgroundColor = theme.background; host = h.superview; depth += 1 }
