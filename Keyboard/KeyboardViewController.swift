@@ -136,22 +136,17 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); CATransaction.begin(); CATransaction.setDisableActions(true); layoutThemeFade(); CATransaction.commit(); fitTopExtension() }
     private let extTop = UIView(), extBottom = UIView()
     private var extTopHeight: NSLayoutConstraint?
-    /// iOS leaves a strip between the top of its rounded keyboard container and the top of our view. On a coloured theme that
-    /// strip is filled by a view of ours that reaches up exactly as far as the container does, so the colour runs to the
-    /// container's rounded top and never over the app above it.
+    /// iOS leaves a strip between the top of its rounded keyboard container and the top of our view. From inside the extension
+    /// that strip cannot be measured (every view we can see has our own frame), so on a coloured theme a view of ours simply
+    /// reaches above the keyboard with clipping switched off; the system's container clips it to its rounded top.
     private func fitTopExtension() {
-        guard let w = view.window else { return }
-        let mine = view.convert(view.bounds, to: w)
-        var gap: CGFloat = 0, between: [UIView] = [], v = view.superview, d = 0
-        while let x = v, d < 10, !(x is UIWindow) {
-            let r = x.convert(x.bounds, to: w)
-            if r.minY < mine.minY - 0.5 { let g = mine.minY - r.minY; if g <= 48 { gap = g }; break }
-            between.append(x); v = x.superview; d += 1
-        }
-        let on = gap > 0 && Theme.current.background != nil
-        if on { for x in between { x.clipsToBounds = false; x.layer.masksToBounds = false } }
+        let on = Theme.current.background != nil
         extTop.backgroundColor = on ? Theme.current.background : nil
-        if extTopHeight?.constant != gap { extTopHeight?.constant = gap; Diag.log("GEOM top strip \(Int(gap))pt, \(between.count) views between") }
+        extTopHeight?.constant = on ? 60 : 0
+        guard on else { return }
+        view.clipsToBounds = false; view.layer.masksToBounds = false
+        var v = view.superview, d = 0
+        while let x = v, d < 10 { x.clipsToBounds = false; x.layer.masksToBounds = false; v = x.superview; d += 1 }
     }
     /// Another app (or this field) copied something. With auto-save on we read it now; otherwise just flag it.
     private func pasteboardChanged() {
