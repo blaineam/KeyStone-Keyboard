@@ -1,8 +1,27 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import UIKit
+import ObjectiveC
 import KeyStoneCore
 
 /// Diagnostic only: sees every touch that reaches the keyboard before any view does, and changes nothing.
+/// Diagnostic: logs every touch the window receives, before hit-testing, to show whether iOS delivered it to this process at all.
+enum WindowSpy {
+    nonisolated(unsafe) private static var installed = false
+    static func install() {
+        guard !installed else { return }; installed = true
+        guard let a = class_getInstanceMethod(UIWindow.self, #selector(UIWindow.sendEvent(_:))),
+              let b = class_getInstanceMethod(UIWindow.self, #selector(UIWindow.ks_sendEvent(_:))) else { return }
+        method_exchangeImplementations(a, b)
+    }
+}
+extension UIWindow {
+    @objc func ks_sendEvent(_ e: UIEvent) {
+        if e.type == .touches, let ts = e.allTouches {
+            for t in ts where t.phase == .began { Diag.bump("winBegan"); let p = t.location(in: nil); Diag.log("win \(Int(p.x)),\(Int(p.y))") }
+        }
+        ks_sendEvent(e)      // runs the original (the methods are exchanged)
+    }
+}
 final class TouchSpy: UIGestureRecognizer {
     private var seen = Set<ObjectIdentifier>()
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
@@ -31,6 +50,7 @@ final class KeyboardRootView: UIInputView, UIInputViewAudioFeedback {
     /// Diagnostic: a touch that lands over the key grid but is handed to some other view is a lost key. Log what took it.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let v = super.hitTest(point, with: event)
+        if v == nil, event?.type == .touches, bounds.contains(point) { Diag.bump("hitNil"); Diag.log("HITTEST NIL at \(Int(point.x)),\(Int(point.y))") }
         if let g = gridRef, event?.type == .touches, g.frame.contains(point), let v, v !== g {
             let name = String(describing: type(of: v))
             if name != lastStolen || true { Diag.bump("stolen"); Diag.log("STOLEN by \(name) at y=\(Int(point.y - g.frame.minY))") }
@@ -109,6 +129,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         super.viewDidLoad()
         grid.delegate = self; grid.overlay = overlay
         (inputView as? KeyboardRootView)?.gridRef = grid
+        WindowSpy.install()
         let spy = TouchSpy(); spy.cancelsTouchesInView = false; spy.delaysTouchesBegan = false; spy.delaysTouchesEnded = false; view.addGestureRecognizer(spy)
         for v in [bar, grid, overlay] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         overlay.addSubview(grid.popup); overlay.addSubview(grid.alternates)
