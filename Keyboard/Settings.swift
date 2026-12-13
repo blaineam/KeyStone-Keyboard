@@ -49,6 +49,8 @@ final class Settings {
     var minimalMode: Bool { get { b("minimalMode") } set { set("minimalMode", newValue) } }
     /// Test switch: holds the display at its top refresh rate while the keyboard is open.
     var fullRate: Bool { get { b("fullRate") } set { set("fullRate", newValue) } }
+    /// Test switch: use the system's default keyboard view instead of KeyStone's own UIInputView (applies next time it opens).
+    var plainView: Bool { get { b("plainView") } set { set("plainView", newValue) } }
     var twoTone: Bool { get { b("twoTone") } set { set("twoTone", newValue) } }
     var haptics: Bool { get { b("haptics") } set { set("haptics", newValue) } }
     var keyClick: Bool { get { b("keyClick") } set { set("keyClick", newValue) } }

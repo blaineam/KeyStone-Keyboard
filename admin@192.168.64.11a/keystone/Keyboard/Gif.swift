@@ -327,6 +327,8 @@ final class GifPanel: UIView, UICollectionViewDataSource, UICollectionViewDelega
             let frames = max(img.images?.count ?? 1, 1)
             self?.thumbs.setObject(img, forKey: key, cost: frames * Int(img.size.width * img.size.height) * 4)
             if cell?.representedURL == url { cell?.imageView.image = img }
+            // The cell that asked may be gone (the grid re-laid out); fill whichever visible cells want this image now.
+            for c in self?.collection.visibleCells ?? [] { if let g = c as? GifCell, g.representedURL == url, g.imageView.image == nil { g.imageView.image = img } }
         }
     }
     /// A keyboard can only insert text, so a tap puts the real GIF on the pasteboard, ready to paste into the message.

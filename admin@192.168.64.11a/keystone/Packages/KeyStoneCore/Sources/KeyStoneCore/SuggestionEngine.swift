@@ -86,11 +86,27 @@ public final class SuggestionEngine: @unchecked Sendable {
                 guard let cost = Self.editCost(t, w, limit: 1.75, scratch: &scratch) else { continue }
                 var score = cost * 2.2 - log(e.frequency) * 0.15
                 if w.last == t.last { score -= 0.35 }
+                if w.count == t.count + 1, Self.isSubsequence(t, w) { score -= 0.8 }        // exactly one letter missing: a dropped key press
                 if f != first { score += 0.5 }
                 if best == nil || score < best!.score { best = (e.word, score, cost) }
             }
         }
+        // A dropped FIRST letter can't be found by the first-letter scan above, so try each letter in front of what was typed.
+        if t.allSatisfy({ $0 != 39 }) {
+            for L in UInt8(97)...UInt8(122) {
+                let cand = String(UnicodeScalar(L)) + typed
+                guard let f = lexicon.frequency(of: cand) else { continue }
+                let score = 0.7 * 2.2 - log(f) * 0.15 - 0.8 - (cand.utf8.last == t.last ? 0.35 : 0)
+                if best == nil || score < best!.score { best = (cand, score, 0.7) }
+            }
+        }
         return best.map { ($0.word, $0.cost) }
+    }
+
+    static func isSubsequence(_ a: [UInt8], _ b: [UInt8]) -> Bool {
+        var i = 0
+        for c in b where i < a.count && a[i] == c { i += 1 }
+        return i == a.count
     }
 
     /// 128x128 lookup of "keys that touch" so the edit-distance inner loop does no dictionary or Character work.
@@ -113,9 +129,12 @@ public final class SuggestionEngine: @unchecked Sendable {
         if scratch.count < 3 * w { scratch = [Double](repeating: 0, count: 3 * w) }
         return scratch.withUnsafeMutableBufferPointer { buf -> Double? in
             var prev2 = 0, prev = w, cur = 2 * w
+            // A letter the dictionary word has but the typed text lacks is the usual shape of a key press that never arrived, so
+            // restoring it is cheaper than removing a letter that was typed.
             func indel(_ c: UInt8) -> Double { c == 39 ? 0.25 : 0.85 }
+            func restore(_ c: UInt8) -> Double { c == 39 ? 0.25 : 0.7 }
             buf[prev] = 0
-            for j in 1...m { buf[prev + j] = buf[prev + j - 1] + indel(b[j - 1]) }
+            for j in 1...m { buf[prev + j] = buf[prev + j - 1] + restore(b[j - 1]) }
             for i in 1...n {
                 buf[cur] = buf[prev] + indel(a[i - 1])
                 var rowMin = buf[cur]
@@ -123,7 +142,7 @@ public final class SuggestionEngine: @unchecked Sendable {
                 for j in 1...m {
                     let bj = b[j - 1]
                     let sub: Double = ai == bj ? 0 : (ai < 128 && bj < 128 && adjTable[Int(ai) * 128 + Int(bj)] ? 0.95 : 1.15)
-                    var v = min(buf[prev + j - 1] + sub, buf[prev + j] + indel(ai), buf[cur + j - 1] + indel(bj))
+                    var v = min(buf[prev + j - 1] + sub, buf[prev + j] + indel(ai), buf[cur + j - 1] + restore(bj))
                     if i > 1, j > 1, ai == b[j - 2], a[i - 2] == bj { v = min(v, buf[prev2 + j - 2] + 0.55) }
                     buf[cur + j] = v
                     if v < rowMin { rowMin = v }

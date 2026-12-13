@@ -148,6 +148,7 @@ final class SettingsPanel: UIView {
         toggle("Two-tone keys", \.twoTone)
         toggle("Minimal mode (test, reopen the keyboard)", \.minimalMode)
         toggle("Full refresh rate (test, reopen the keyboard)", \.fullRate)
+        toggle("Plain keyboard view (test, reopen the keyboard)", \.plainView)
         let clear = UISlider(); clear.minimumValue = 0; clear.maximumValue = 0.7; clear.value = Float(s.keyClear)
         clear.addAction(UIAction { [weak self, weak clear] _ in guard let self, let clear else { return }
             if !ProStore.cachedPro { clear.value = 0; self.onPro?("Translucent keys"); return }

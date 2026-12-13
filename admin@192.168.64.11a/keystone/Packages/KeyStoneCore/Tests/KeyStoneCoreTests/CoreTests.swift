@@ -95,6 +95,14 @@ private func realEmoji() throws -> EmojiIndex {
         for (typo, want) in cases where e.correction(for: typo) != want { wrong.append("\(typo)→\(e.correction(for: typo) ?? "nil") (want \(want))") }
         #expect(wrong.isEmpty, "\(wrong)")
     }
+    /// Key presses that never arrive leave a letter missing; the correction should put it back.
+    @Test func restoresDroppedLetters() throws {
+        let e = SuggestionEngine(lexicon: try realLexicon())
+        let cases = ["azy": "lazy", "jumed": "jumped", "scret": "secret", "univrse": "universe", "bown": "brown", "ovr": "over", "mon": "moon"]
+        var wrong: [String] = []
+        for (typo, want) in cases where e.correction(for: typo) != want { wrong.append("\(typo)→\(e.correction(for: typo) ?? "nil") (want \(want))") }
+        #expect(wrong.isEmpty, "\(wrong)")
+    }
     @Test func knownWordsAreNotCorrected() throws {
         let e = SuggestionEngine(lexicon: try realLexicon())
         for w in ["hello", "keyboard", "running", "swift"] { #expect(e.suggest(for: w).autocorrect == nil, "\(w)") }

@@ -272,7 +272,7 @@ enum Diag {
         for k in ["ms.openSettings", "ms.numberRow", "ms.mainStall", "sumDx", "sumDx", "sumDy", "sumAbsDy", "edgeY", "landed", "slid", "began", "ended", "cancelled", "typed", "swipes", "swipeTaps", "lag50", "lag150", "lagMaxMs", "tapMsMax"] { d.removeObject(forKey: "diag." + k) }
         lock.lock(); counts.removeAll(); lock.unlock() }
     static var summary: String {
-        "touches \(value("began")) · taps typed \(value("typed")) · cancelled \(value("cancelled")) · swipes \(value("swipes")) (\(value("swipeTaps")) read as taps)\nlate touches: \(value("lag50")) over 50 ms, \(value("lag150")) over 150 ms, worst \(value("lagMaxMs")) ms\nslowest key handler \(value("tapMsMax")) ms\nopen settings \(value("ms.openSettings")) ms · number row \(value("ms.numberRow")) ms · worst main-thread stall \(value("ms.mainStall")) ms\nhost app disagreed with what was typed: \(value("hostMismatch")) times\n"
+        "touches \(value("began")) · taps typed \(value("typed")) · cancelled \(value("cancelled")) · swipes \(value("swipes")) (\(value("swipeTaps")) read as taps)\nlate touches: \(value("lag50")) over 50 ms, \(value("lag150")) over 150 ms, worst \(value("lagMaxMs")) ms\nslowest key handler \(value("tapMsMax")) ms\nopen settings \(value("ms.openSettings")) ms · number row \(value("ms.numberRow")) ms · worst main-thread stall \(value("ms.mainStall")) ms\nhost app disagreed with what was typed: \(value("hostMismatch")) times\ntouches the window received \(value("winBegan")) · hit-test found no view \(value("hitNil")) · every touch iOS delivered to the keyboard \(value("rawBegan")) (lost-first-event touches \(value("orphan"))) · touches aimed at keys \(value("hitTested")) · reached key handler \(value("began")) · taken by another view \(value("stolen"))\n"
             + { let n = Swift.max(value("landed"), 1); return "landing: x \(String(format: "%+.2f", Double(value("sumDx")) / Double(n) / 1000)) y \(String(format: "%+.2f", Double(value("sumDy")) / Double(n) / 1000)) of a key (+ is right / low)\n\(value("edgeY") * 100 / n)% near a row edge · \(value("slid")) taps slid to another key" }()
     }
 }
@@ -368,6 +368,12 @@ final class KeyGrid: UIView {
 
     // MARK: Touches
 
+    /// Counts touches iOS aimed at the keys, to compare with the ones that reached touchesBegan.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let v = super.hitTest(point, with: event)
+        if v === self, event?.type == .touches { Diag.bump("hitTested") }
+        return v
+    }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for t in touches {
             let p = t.location(in: self)

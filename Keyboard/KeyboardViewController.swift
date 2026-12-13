@@ -120,6 +120,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     // MARK: Lifecycle
 
     override func loadView() {
+        if Settings.shared.plainView { super.loadView(); return }
         let v = KeyboardRootView(frame: .zero, inputViewStyle: .keyboard)
         v.allowsSelfSizing = true
         inputView = v
@@ -202,7 +203,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         }
         SharedFlags.setAsync(SharedFlags.fullAccessKey, hasFullAccess)
         Diag.resumeWatchdog()
-        Diag.log("settings: RATE \(settings.fullRate ? "FULL" : "auto") · MINIMAL \(settings.minimalMode ? "ON" : "off") · haptics \(settings.haptics ? "ON" : "off") · key click \(settings.keyClick ? "ON" : "off") · full access \(hasFullAccess)")
+        Diag.log("settings: PLAINVIEW \(settings.plainView ? "ON" : "off") · RATE \(settings.fullRate ? "FULL" : "auto") · MINIMAL \(settings.minimalMode ? "ON" : "off") · haptics \(settings.haptics ? "ON" : "off") · key click \(settings.keyClick ? "ON" : "off") · full access \(hasFullAccess)")
         DispatchQueue.main.async { [weak self] in self?.refreshAppearance() }     // the container exists by now
         let before = ProStore.cachedPro; ProStore.reloadTestOverride(); if before != ProStore.cachedPro { settingsChanged() }
         tailValid = false; refreshAppearance(); refreshReturnKey(); refreshState()

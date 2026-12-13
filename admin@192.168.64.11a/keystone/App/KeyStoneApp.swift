@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import SwiftUI
+import UIKit
+import ImageIO
 import KeyStoneCore
 
 @main
@@ -40,6 +42,7 @@ struct SetupList: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
     @State private var text = ""
+    @State private var pastedGif: UIImage?
     @State private var enabled = false
     @State private var fullAccess = false
     @State private var score: TypingScore?
@@ -62,11 +65,23 @@ struct SetupList: View {
                 }
             } header: { Text("Set up") }
 
-            Section("Try it") {
-                TextField("Type here", text: $text, axis: .vertical)
-                    .accessibilityIdentifier("tryfield")
-                    .focused($focused)
-            }
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let g = pastedGif {
+                        PastedImageView(image: g)
+                            .aspectRatio(g.size.width / max(g.size.height, 1), contentMode: .fit)
+                            .frame(maxHeight: 160, alignment: .leading)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(alignment: .topTrailing) {
+                                Button { pastedGif = nil } label: { Image(systemName: "xmark.circle.fill").font(.title3).symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.55)) }
+                                    .buttonStyle(.borderless).padding(6)
+                            }
+                    }
+                    TryField(text: $text, pasted: $pastedGif, focused: $focused)
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("tryfield")
+                }
+            } header: { Text("Try it") } footer: { Text("Type here, or open the keyboard's GIF search, tap a GIF, then tap here and choose Paste. A pasted GIF shows below.") }
 
             if ProStore.canTestOverride {
                 Section {
@@ -165,4 +180,77 @@ struct ProSheet: View {
             VStack(alignment: .leading, spacing: 2) { Text(title).font(.headline); Text(detail).font(.footnote).foregroundStyle(.secondary) }
         }
     }
+}
+
+
+/// The "Try it" field: a plain text view that also accepts a pasted GIF or image, so the keyboard's GIF copy can be tried here.
+final class GifTextView: UITextView {
+    var onImage: ((UIImage) -> Void)?
+    private static let gifType = "com.compuserve.gif"
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(paste(_:)), UIPasteboard.general.contains(pasteboardTypes: [Self.gifType]) || UIPasteboard.general.hasImages { return true }
+        return super.canPerformAction(action, withSender: sender)
+    }
+    override func paste(_ sender: Any?) {
+        let pb = UIPasteboard.general
+        if let d = pb.data(forPasteboardType: Self.gifType), let img = GifTextView.animated(d) { onImage?(img); return }
+        if let img = pb.image { onImage?(img); return }
+        super.paste(sender)
+    }
+    static func animated(_ data: Data) -> UIImage? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let n = CGImageSourceGetCount(src)
+        guard n > 1 else { return UIImage(data: data) }
+        var frames: [UIImage] = []; var total = 0.0
+        for i in 0..<min(n, 60) {
+            guard let cg = CGImageSourceCreateImageAtIndex(src, i, nil) else { continue }
+            frames.append(UIImage(cgImage: cg))
+            let gif = (CGImageSourceCopyPropertiesAtIndex(src, i, nil) as? [CFString: Any])?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+            total += max((gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double) ?? (gif?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1, 0.02)
+        }
+        return UIImage.animatedImage(with: frames, duration: max(total, 0.2))
+    }
+}
+
+struct TryField: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var pasted: UIImage?
+    var focused: FocusState<Bool>.Binding
+    func makeUIView(context: Context) -> GifTextView {
+        let v = GifTextView()
+        v.font = .preferredFont(forTextStyle: .body); v.backgroundColor = .clear; v.isScrollEnabled = false
+        v.textContainerInset = UIEdgeInsets(top: 8, left: 0, bottom: 8, right: 0); v.textContainer.lineFragmentPadding = 0
+        v.delegate = context.coordinator
+        v.onImage = { img in DispatchQueue.main.async { pasted = img } }
+        v.accessibilityIdentifier = "tryfield"
+        let ph = UILabel(); ph.text = "Type here"; ph.font = v.font; ph.textColor = .placeholderText; ph.tag = 77
+        ph.translatesAutoresizingMaskIntoConstraints = false; v.addSubview(ph)
+        NSLayoutConstraint.activate([ph.leadingAnchor.constraint(equalTo: v.leadingAnchor), ph.topAnchor.constraint(equalTo: v.topAnchor, constant: 8)])
+        return v
+    }
+    func updateUIView(_ v: GifTextView, context: Context) {
+        if v.text != text { v.text = text }
+        v.viewWithTag(77)?.isHidden = !text.isEmpty
+        // Never resign here: the binding lags the first responder by a render, and resigning on every keystroke dismissed the keyboard.
+        if focused.wrappedValue, !v.isFirstResponder, v.window != nil, context.transaction.animation == nil || true { if !context.coordinator.resigned { v.becomeFirstResponder() } }
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: GifTextView, context: Context) -> CGSize? {
+        let w = proposal.width ?? 300
+        return CGSize(width: w, height: max(44, uiView.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude)).height))
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    final class Coordinator: NSObject, UITextViewDelegate {
+        let parent: TryField
+        init(_ p: TryField) { parent = p }
+        func textViewDidChange(_ tv: UITextView) { parent.text = tv.text; tv.viewWithTag(77)?.isHidden = !tv.text.isEmpty }
+        func textViewDidBeginEditing(_ tv: UITextView) { parent.focused.wrappedValue = true }
+        var resigned = false
+        func textViewDidEndEditing(_ tv: UITextView) { resigned = true; parent.focused.wrappedValue = false; DispatchQueue.main.async { self.resigned = false } }
+    }
+}
+
+struct PastedImageView: UIViewRepresentable {
+    let image: UIImage
+    func makeUIView(context: Context) -> UIImageView { let v = UIImageView(); v.contentMode = .scaleAspectFill; v.clipsToBounds = true; v.setContentCompressionResistancePriority(.defaultLow, for: .horizontal); v.setContentCompressionResistancePriority(.defaultLow, for: .vertical); return v }
+    func updateUIView(_ v: UIImageView, context: Context) { v.image = image }
 }

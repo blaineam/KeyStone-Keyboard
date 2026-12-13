@@ -1,9 +1,63 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import UIKit
+import ObjectiveC
 import KeyStoneCore
 
+/// Diagnostic only: sees every touch that reaches the keyboard before any view does, and changes nothing.
+/// Diagnostic: logs every touch the window receives, before hit-testing, to show whether iOS delivered it to this process at all.
+enum WindowSpy {
+    nonisolated(unsafe) private static var installed = false
+    static func install() {
+        guard !installed else { return }; installed = true
+        guard let a = class_getInstanceMethod(UIWindow.self, #selector(UIWindow.sendEvent(_:))),
+              let b = class_getInstanceMethod(UIWindow.self, #selector(UIWindow.ks_sendEvent(_:))) else { return }
+        method_exchangeImplementations(a, b)
+    }
+}
+extension UIWindow {
+    @objc func ks_sendEvent(_ e: UIEvent) {
+        if e.type == .touches, let ts = e.allTouches {
+            for t in ts where t.phase == .began { Diag.bump("winBegan"); let p = t.location(in: nil); Diag.log("win \(Int(p.x)),\(Int(p.y))") }
+        }
+        ks_sendEvent(e)      // runs the original (the methods are exchanged)
+    }
+}
+final class TouchSpy: UIGestureRecognizer {
+    private var seen = Set<ObjectIdentifier>()
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        for t in touches { seen.insert(ObjectIdentifier(t)); Diag.bump("rawBegan"); let p = t.location(in: view); Diag.log("raw \(Int(p.x)),\(Int(p.y))") }
+    }
+    /// A touch that moves or ends here without ever having begun here lost its first event: that is a dropped key.
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+        for t in touches where !seen.contains(ObjectIdentifier(t)) {
+            seen.insert(ObjectIdentifier(t)); Diag.bump("orphan"); let p = t.location(in: view); Diag.log("ORPHAN (began elsewhere) at \(Int(p.x)),\(Int(p.y))")
+        }
+    }
+    private func finish(_ touches: Set<UITouch>) {
+        for t in touches {
+            if !seen.contains(ObjectIdentifier(t)) { Diag.bump("orphan"); let p = t.location(in: view); Diag.log("ORPHAN end at \(Int(p.x)),\(Int(p.y))") }
+            seen.remove(ObjectIdentifier(t))
+        }
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { finish(touches) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { finish(touches) }
+    override func reset() { }
+}
 final class KeyboardRootView: UIInputView, UIInputViewAudioFeedback {
     var enableInputClicksWhenVisible: Bool { true }
+    weak var gridRef: UIView?
+    private var lastStolen = ""
+    /// Diagnostic: a touch that lands over the key grid but is handed to some other view is a lost key. Log what took it.
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let v = super.hitTest(point, with: event)
+        if v == nil, event?.type == .touches, bounds.contains(point) { Diag.bump("hitNil"); Diag.log("HITTEST NIL at \(Int(point.x)),\(Int(point.y))") }
+        if let g = gridRef, event?.type == .touches, g.frame.contains(point), let v, v !== g {
+            let name = String(describing: type(of: v))
+            if name != lastStolen || true { Diag.bump("stolen"); Diag.log("STOLEN by \(name) at y=\(Int(point.y - g.frame.minY))") }
+            lastStolen = name
+        }
+        return v
+    }
 }
 /// A faint light wash and hairline along the top of a themed keyboard so its edge reads as designed, not cut.
 final class TopEdgeView: UIView {
@@ -74,6 +128,9 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         grid.delegate = self; grid.overlay = overlay
+        (inputView as? KeyboardRootView)?.gridRef = grid
+        if !settings.minimalMode { WindowSpy.install()
+        let spy = TouchSpy(); spy.cancelsTouchesInView = false; spy.delaysTouchesBegan = false; spy.delaysTouchesEnded = false; view.addGestureRecognizer(spy) }
         for v in [bar, grid, overlay] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         overlay.addSubview(grid.popup); overlay.addSubview(grid.alternates)
         grid.popup.isHidden = true; grid.alternates.isHidden = true
@@ -98,15 +155,15 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         Diag.startWatchdog()
         registerForTraitChanges([UITraitVerticalSizeClass.self]) { (self: KeyboardViewController, _) in self.rebuildKeys(animated: false) }   // landscape uses shorter rows
         ProStore.shared.start()
-        for (dir, _) in [(UISwipeGestureRecognizer.Direction.left, 0), (.right, 1)] {
+        let minimal = settings.minimalMode
+        for (dir, _) in minimal ? [] : [(UISwipeGestureRecognizer.Direction.left, 0), (.right, 1)] {
             let g = UISwipeGestureRecognizer(target: self, action: #selector(threeFingerSwipe(_:)))
             g.direction = dir; g.numberOfTouchesRequired = 3; g.cancelsTouchesInView = false; view.addGestureRecognizer(g)
         }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self, UITraitHorizontalSizeClass.self]) { (vc: KeyboardViewController, _) in vc.rebuildKeys(animated: false) }
         impact.prepare()
-        view.layer.cornerRadius = 18; view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]; view.layer.cornerCurve = .continuous
-        view.layer.masksToBounds = true           // rounded top; the system's frame bands can't be coloured from an extension
-        for (v, top) in [(extTop, true), (extBottom, false)] {
+        view.layer.cornerRadius = 0; view.layer.masksToBounds = false     // square, solid: rounded corners only let the host app's background show
+        for (v, top) in minimal ? [] : [(extTop, true), (extBottom, false)] {
             v.isUserInteractionEnabled = false; v.translatesAutoresizingMaskIntoConstraints = false
             view.insertSubview(v, at: 0)
             NSLayoutConstraint.activate([v.leadingAnchor.constraint(equalTo: view.leadingAnchor), v.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -114,9 +171,9 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
                                          top ? v.bottomAnchor.constraint(equalTo: view.topAnchor) : v.topAnchor.constraint(equalTo: view.bottomAnchor)])
         }
         topEdge.isUserInteractionEnabled = false; topEdge.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(topEdge)
+        if !minimal { view.addSubview(topEdge)
         NSLayoutConstraint.activate([topEdge.topAnchor.constraint(equalTo: view.topAnchor), topEdge.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                                     topEdge.trailingAnchor.constraint(equalTo: view.trailingAnchor), topEdge.heightAnchor.constraint(equalToConstant: 16)])
+                                     topEdge.trailingAnchor.constraint(equalTo: view.trailingAnchor), topEdge.heightAnchor.constraint(equalToConstant: 16)]) }
         NotificationCenter.default.addObserver(forName: UIPasteboard.changedNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.pasteboardChanged() }
         }
@@ -132,10 +189,20 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     }
     private var barHeight: NSLayoutConstraint!
 
+    private var rateLink: CADisplayLink?
+    private final class LinkTarget { @objc func tick(_ l: CADisplayLink) {} }
+    private let linkTarget = LinkTarget()
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        rateLink?.invalidate(); rateLink = nil
+        if settings.fullRate {
+            let l = CADisplayLink(target: linkTarget, selector: #selector(LinkTarget.tick(_:)))
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            l.add(to: .main, forMode: .common); rateLink = l
+        }
         SharedFlags.setAsync(SharedFlags.fullAccessKey, hasFullAccess)
         Diag.resumeWatchdog()
+        Diag.log("settings: RATE \(settings.fullRate ? "FULL" : "auto") · MINIMAL \(settings.minimalMode ? "ON" : "off") · haptics \(settings.haptics ? "ON" : "off") · key click \(settings.keyClick ? "ON" : "off") · full access \(hasFullAccess)")
         DispatchQueue.main.async { [weak self] in self?.refreshAppearance() }     // the container exists by now
         let before = ProStore.cachedPro; ProStore.reloadTestOverride(); if before != ProStore.cachedPro { settingsChanged() }
         tailValid = false; refreshAppearance(); refreshReturnKey(); refreshState()
@@ -143,7 +210,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         bar.setClipboardBadge(!settings.clipboardAuto && clipboard.hasUnseenChange)
     }
     override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated); saveLearning(); saveScore()
+        super.viewDidDisappear(animated); saveLearning(); saveScore(); rateLink?.invalidate(); rateLink = nil
     }
     // The host reports every edit we make back to us. Ignore those echoes; only react when something else changed the text.
     private var idleOfLocalEdits: Bool { Date().timeIntervalSince(lastLocalEdit) > 0.6 }
@@ -207,7 +274,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     /// Emoji, clipboard and writing panels are no taller than the keyboard they replace.
     var panelMinHeight: CGFloat { isPad ? 340 : (compact ? 200 : 262) }
     /// Asks iOS not to hold back touches near the screen edges, so P and A register as quickly as the middle keys.
-    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { [] }   // was .all (build 23); removed to test whether the deferral gates touches
     private var rowHeight: CGFloat { isPad ? 64 : (compact ? 33 : 54) }
     private var returnInfo: (title: String, accent: Bool) {
         switch proxy.returnKeyType ?? .default {
@@ -358,10 +425,10 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         let theme = Theme.current
         // The theme tints the system's own keyboard material instead of replacing it, so the keyboard shares one backdrop with
         // iOS's globe/mic band and the strip above; there is no hard edge to see.
-        view.backgroundColor = theme.background?.withAlphaComponent(0.66); extTop.backgroundColor = nil; extBottom.backgroundColor = nil
+        view.backgroundColor = theme.background; extTop.backgroundColor = nil; extBottom.backgroundColor = nil
         // The system container behind the keyboard (top corners, bottom strip) is coloured too, so the theme reaches the frame.
         var host = view.superview; var depth = 0
-        while let h = host, depth < 8 { h.backgroundColor = nil; host = h.superview; depth += 1 }
+        while let h = host, depth < 8, !settings.minimalMode { h.backgroundColor = nil; host = h.superview; depth += 1 }
         topEdge.isHidden = true            // no edge blur: panels use glass headers instead
         bar.applyTheme()
         topEdge.tint(theme.text)
@@ -429,7 +496,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         suggestWork?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.updateSuggestions() }
         suggestWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.07, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: w)   // only when typing pauses, never between fast keystrokes
     }
     private var pendingToken = ""
 

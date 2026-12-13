@@ -224,4 +224,60 @@ final class KeyboardProbeTests: XCTestCase {
         sleep(1); shot("t-midnight-typed")
         print("PROBE field: \(field.value as? String ?? "nil")")
     }
+
+    /// Prints what XCUI can see in the keyboard so capture tests can target controls by label.
+    func testDumpKeyboard() throws {
+        let (app, _) = openKeyboard()
+        let d = app.debugDescription.split(separator: "\n").filter { $0.contains("Button") || $0.contains("Keyboard") || $0.contains("Other, ") && $0.contains("label") }
+        for l in d.prefix(80) { print("PROBE el: \(l.trimmingCharacters(in: .whitespaces))") }
+    }
+
+    /// Real keyboard captures for the website and store: typing with suggestions, the number row, emoji, GIFs, Writing Tools,
+    /// Settings and themes. Names are prefixed "cap-" so they can be collected in one go.
+    func testMarketingCaptures() throws {
+        let (app, field) = openKeyboard()
+        let top: CGFloat = 531, barH: CGFloat = 44, rowH: CGFloat = 54
+        func pt(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
+        func key(_ c: Character) -> CGPoint? {
+            let rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]; let offs: [CGFloat] = [0, 0.5, 1.5]
+            for (r, row) in rows.enumerated() { if let i = row.firstIndex(of: c) {
+                let col = CGFloat(row.distance(from: row.startIndex, to: i))
+                return CGPoint(x: 402 * (offs[r] + col + 0.5) / 10, y: top + barH + rowH * CGFloat(r) + rowH / 2)
+            } }
+            return nil
+        }
+        func type(_ s: String) {
+            for c in s {
+                if c == " " { pt(201, top + barH + rowH * 3 + rowH / 2).tap() }
+                else if let k = key(c) { pt(k.x, k.y).tap() }
+                usleep(120_000)
+            }
+        }
+        func tool(_ label: String) { let b = app.buttons[label].firstMatch; if b.waitForExistence(timeout: 4) { b.tap() } else { print("PROBE missing \(label)") } }
+        func close() { pt(356, top + 18).tap(); sleep(1) }
+        shot("cap-0-start")
+        type("the quick brown fo")
+        sleep(1); shot("cap-1-typing-suggestions")
+        type("x jumped ov")
+        sleep(1); shot("cap-1b-typing")
+        // Number row: the handle cycles hidden -> digits in the bar -> digit row.
+        tool("numberRowToggle"); sleep(1); shot("cap-2-numberrow-digits")
+        tool("numberRowToggle"); sleep(1); shot("cap-2b-numberrow-full")
+        tool("numberRowToggle"); sleep(1)
+        // Emoji panel.
+        pt(72, 766).tap(); sleep(2); shot("cap-3-emoji")
+        pt(30, 770).tap(); sleep(1)
+        // Writing Tools.
+        tool("ai"); sleep(2); shot("cap-4-writing-tools"); close()
+        // GIF search (consent first, then results).
+        tool("gif"); sleep(2); shot("cap-5-gif-consent")
+        let allow = app.buttons["Allow"].firstMatch
+        if allow.waitForExistence(timeout: 3) { allow.tap(); sleep(6); shot("cap-5b-gif-trending") }
+        close()
+        // Settings and themes.
+        tool("settings"); sleep(2); shot("cap-6-settings")
+        pt(201, top + 150).press(forDuration: 0.3, thenDragTo: pt(201, top + 20)); sleep(1); shot("cap-6b-settings-scrolled")
+        pt(201, top + 150).press(forDuration: 0.3, thenDragTo: pt(201, top + 40)); sleep(1); shot("cap-6c-settings-more")
+        print("PROBE field: \(field.value as? String ?? "nil")")
+    }
 }
