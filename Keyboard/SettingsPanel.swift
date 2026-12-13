@@ -146,11 +146,6 @@ final class SettingsPanel: UIView {
         header("Feel")
         toggle("Haptic feedback" + (hasFullAccess ? "" : " (needs Full Access)"), \.haptics); toggle("Key click sound", \.keyClick)
         toggle("Two-tone keys", \.twoTone)
-        toggle("Minimal mode (test, reopen the keyboard)", \.minimalMode)
-        toggle("Full refresh rate (test, reopen the keyboard)", \.fullRate)
-        toggle("Plain keyboard view (test, reopen the keyboard)", \.plainView)
-        toggle("Direct insert (test: no suggestions or autocorrect)", \.directInsert)
-        toggle("Bare keyboard (test, reopen; the ↺ key turns it off)", \.bareMode)
         let clear = UISlider(); clear.minimumValue = 0; clear.maximumValue = 0.7; clear.value = Float(s.keyClear)
         clear.addAction(UIAction { [weak self, weak clear] _ in guard let self, let clear else { return }
             if !ProStore.cachedPro { clear.value = 0; self.onPro?("Translucent keys"); return }

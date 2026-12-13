@@ -45,17 +45,6 @@ final class Settings {
     var toolSettings: Bool { get { b("toolSettings") } set { set("toolSettings", newValue) } }
     var toolUndoRedo: Bool { get { b("toolUndoRedo") } set { set("toolUndoRedo", newValue) } }
     var emojiKey: Bool { get { b("emojiKey") } set { set("emojiKey", newValue) } }
-    /// Test switch: builds the keyboard without the helper views, system-container edits and extra gestures (applies next time it opens).
-    var minimalMode: Bool { get { b("minimalMode") } set { set("minimalMode", newValue) } }
-    /// Test switch: holds the display at its top refresh rate while the keyboard is open.
-    var fullRate: Bool { get { b("fullRate") } set { set("fullRate", newValue) } }
-    /// Test switch: use the system's default keyboard view instead of KeyStone's own UIInputView (applies next time it opens).
-    var plainView: Bool { get { b("plainView") } set { set("plainView", newValue) } }
-    /// Test switch: replaces the whole keyboard with a bare letter grid to tell whether touches are lost by the extension itself.
-    var bareMode: Bool { get { b("bareMode") } set { set("bareMode", newValue) } }
-    /// Test switch: the full keyboard UI, but letters, space and delete go straight to the text field with no suggestions,
-    /// autocorrect, text reads or scoring.
-    var directInsert: Bool { get { b("directInsert") } set { set("directInsert", newValue) } }
     var twoTone: Bool { get { b("twoTone") } set { set("twoTone", newValue) } }
     var haptics: Bool { get { b("haptics") } set { set("haptics", newValue) } }
     var keyClick: Bool { get { b("keyClick") } set { set("keyClick", newValue) } }
