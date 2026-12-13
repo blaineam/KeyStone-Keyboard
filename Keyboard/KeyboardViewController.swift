@@ -364,6 +364,20 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         walk(window, 0)
         loggedFrame = true
     }
+    private var geometryLogged = false
+    /// One-off: where the keyboard sits inside its window and what surrounds it, to tell which strips are ours to colour.
+    private func logGeometry() {
+        guard !geometryLogged, let w = view.window else { return }
+        geometryLogged = true
+        let f = view.convert(view.bounds, to: w)
+        Diag.log("GEOM window \(Int(w.bounds.width))x\(Int(w.bounds.height)) screen \(Int(w.screen.bounds.width))x\(Int(w.screen.bounds.height)) keyboard y=\(Int(f.minY)) h=\(Int(f.height)) safeBottom=\(Int(view.safeAreaInsets.bottom))")
+        var v = view.superview, d = 0
+        while let x = v, d < 12 {
+            let r = x.convert(x.bounds, to: w)
+            Diag.log("GEOM up\(d) \(type(of: x)) y=\(Int(r.minY)) h=\(Int(r.height)) clips=\(x.clipsToBounds) subviews=\(x.subviews.map { "\(type(of: $0)):\(Int($0.frame.minY))+\(Int($0.frame.height))" }.prefix(6).joined(separator: ","))")
+            v = x.superview; d += 1
+        }
+    }
     private func refreshAppearance() {
         let theme = Theme.current
         // The theme tints the system's own keyboard material instead of replacing it, so the keyboard shares one backdrop with
@@ -387,6 +401,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         // The system container behind the keyboard (top corners, bottom strip) is coloured too, so the theme reaches the frame.
         var host = view.superview; var depth = 0
         while let h = host, depth < 8 { h.backgroundColor = theme.background; host = h.superview; depth += 1 }
+        logGeometry()
         topEdge.isHidden = true            // no edge blur: panels use glass headers instead
         bar.applyTheme()
         topEdge.tint(theme.text)
