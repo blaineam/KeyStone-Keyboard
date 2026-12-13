@@ -303,6 +303,8 @@ final class KeyboardProbeTests: XCTestCase {
         }
         @discardableResult func press(_ label: String, wait: TimeInterval = 4) -> Bool {
             let b = app.buttons[label].firstMatch
+            // Suggestions and predictions take the tools' place; the grid button brings them back.
+            if !b.exists, app.buttons["showTools"].firstMatch.exists { app.buttons["showTools"].firstMatch.tap(); usleep(400_000) }
             if b.waitForExistence(timeout: wait) { b.tap(); return true }
             print("PROBE missing \(label)"); return false
         }
@@ -311,7 +313,7 @@ final class KeyboardProbeTests: XCTestCase {
         type("on my way be there so")
         sleep(1); shot("cap-02-suggestions")
         type("on ")
-        sleep(1)
+        sleep(1); shot("cap-02b-predictions")
         // Number row: the handle cycles hidden -> digits in the bar -> digit row.
         press("numberRowToggle"); sleep(1); shot("cap-03-numberrow-bar")
         press("numberRowToggle"); sleep(1); shot("cap-04-numberrow-row")

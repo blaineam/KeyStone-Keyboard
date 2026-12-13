@@ -59,7 +59,7 @@ public final class ProStore {
     public func setTestOverride(_ on: Bool) {
         guard Self.canTestOverride else { return }
         SharedFlags.setData(Self.testKey, Data([on ? 1 : 0]))
-        Self.reloadTestOverride()
+        Self.testOverrideValue = on          // holds for this process even where the shared store cannot be written
         isPro = Self.cachedPro; onChange?()
     }
 
