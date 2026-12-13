@@ -128,7 +128,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     private func layoutThemeFade() {
         let h = max(view.bounds.height, 1)
         themeFade.frame = themeBack.bounds
-        // Solid to the top edge (the container above is coloured to match); fades only into the globe band below.
+        // Solid to the top edge (rounded, see fitTopExtension); fades only into the globe band below.
         themeFade.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
         themeFade.locations = [0, NSNumber(value: Double(1 - 12 / h)), 1]
         themeBack.layer.mask = themeFade
@@ -136,17 +136,13 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); CATransaction.begin(); CATransaction.setDisableActions(true); layoutThemeFade(); CATransaction.commit(); fitTopExtension() }
     private let extTop = UIView(), extBottom = UIView()
     private var extTopHeight: NSLayoutConstraint?
-    /// iOS leaves a strip between the top of its rounded keyboard container and the top of our view. From inside the extension
-    /// that strip cannot be measured (every view we can see has our own frame), so on a coloured theme a view of ours simply
-    /// reaches above the keyboard with clipping switched off; the system's container clips it to its rounded top.
+    /// iOS draws its own rounded sheet behind the keyboard and starts our view a little below the sheet's top. That strip is
+    /// drawn by the system outside this extension and has never taken a theme colour, so a coloured theme rounds its own top
+    /// corners to sit inside the sheet as a card instead of meeting it at a square edge.
     private func fitTopExtension() {
-        let on = Theme.current.background != nil
-        extTop.backgroundColor = on ? Theme.current.background : nil
-        extTopHeight?.constant = on ? 60 : 0
-        guard on else { return }
-        view.clipsToBounds = false; view.layer.masksToBounds = false
-        var v = view.superview, d = 0
-        while let x = v, d < 10 { x.clipsToBounds = false; x.layer.masksToBounds = false; v = x.superview; d += 1 }
+        extTop.backgroundColor = nil; extTopHeight?.constant = 0
+        themeBack.layer.cornerRadius = 20; themeBack.layer.cornerCurve = .continuous
+        themeBack.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
     }
     /// Another app (or this field) copied something. With auto-save on we read it now; otherwise just flag it.
     private func pasteboardChanged() {
@@ -356,41 +352,6 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
             }
         } }
     }
-    /// Colours every view around the keyboard that draws the grey frame (strip above, band below), and logs what is there.
-    private var loggedFrame = false
-    private func paintFrame(_ theme: KeyTheme) {
-        guard let window = view.window else { return }
-        var ours = Set<ObjectIdentifier>(); var v: UIView? = view
-        while let x = v { ours.insert(ObjectIdentifier(x)); v = x.superview }          // ancestors
-        func inside(_ x: UIView) -> Bool { var u: UIView? = x; while let y = u { if y === view { return true }; u = y.superview }; return false }
-        var n = 0
-        func walk(_ x: UIView, _ d: Int) {
-            if x === view { return }
-            let isAncestor = ours.contains(ObjectIdentifier(x))
-            if !loggedFrame, n < 40 { n += 1; Diag.log("frame \(String(repeating: " ", count: d))\(type(of: x)) \(Int(x.frame.minY))+\(Int(x.frame.height)) a=\(String(format: "%.1f", x.alpha))") }
-            if !inside(x) {
-                if let fx = x as? UIVisualEffectView { if !isAncestor { fx.alpha = theme.background == nil ? 1 : 0 } }
-                else if theme.background != nil || x.backgroundColor != nil { x.backgroundColor = theme.background }
-            }
-            for c in x.subviews { walk(c, d + 1) }
-        }
-        walk(window, 0)
-        loggedFrame = true
-    }
-    private var geometryLogged = false
-    /// One-off: where the keyboard sits inside its window and what surrounds it, to tell which strips are ours to colour.
-    private func logGeometry() {
-        guard !geometryLogged, let w = view.window else { return }
-        geometryLogged = true
-        let f = view.convert(view.bounds, to: w)
-        Diag.log("GEOM window \(Int(w.bounds.width))x\(Int(w.bounds.height)) screen \(Int(w.screen.bounds.width))x\(Int(w.screen.bounds.height)) keyboard y=\(Int(f.minY)) h=\(Int(f.height)) safeBottom=\(Int(view.safeAreaInsets.bottom))")
-        var v = view.superview, d = 0
-        while let x = v, d < 12 {
-            let r = x.convert(x.bounds, to: w)
-            Diag.log("GEOM up\(d) \(type(of: x)) y=\(Int(r.minY)) h=\(Int(r.height)) clips=\(x.clipsToBounds) subviews=\(x.subviews.map { "\(type(of: $0)):\(Int($0.frame.minY))+\(Int($0.frame.height))" }.prefix(6).joined(separator: ","))")
-            v = x.superview; d += 1
-        }
-    }
     private func refreshAppearance() {
         let theme = Theme.current
         // The theme tints the system's own keyboard material instead of replacing it, so the keyboard shares one backdrop with
@@ -414,7 +375,6 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         // The system container behind the keyboard (top corners, bottom strip) is coloured too, so the theme reaches the frame.
         var host = view.superview; var depth = 0
         while let h = host, depth < 8 { h.backgroundColor = theme.background; host = h.superview; depth += 1 }
-        logGeometry()
         topEdge.isHidden = true            // no edge blur: panels use glass headers instead
         bar.applyTheme()
         topEdge.tint(theme.text)
