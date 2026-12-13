@@ -188,6 +188,24 @@ final class KeyboardProbeTests: XCTestCase {
         sleep(4); shot("app-pro-sheet")
     }
 
+    /// The purchase sheet as a buyer sees it (price and buy button), for the in-app purchase review screenshot.
+    func testProSheetForReview() throws {
+        let app = XCUIApplication(bundleIdentifier: "com.wemiller.keystone")
+        app.launchArguments = ["-ksProTest", "free"]
+        app.launch()
+        let pro = app.buttons["Get Pro"].firstMatch
+        XCTAssertTrue(pro.waitForExistence(timeout: 8), "free tier not showing")
+        pro.tap()
+        let buy = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Unlock KeyStone Pro'")).firstMatch
+        XCTAssertTrue(buy.waitForExistence(timeout: 5))
+        sleep(4); print("PROBE buy button: \(buy.label) enabled \(buy.isEnabled)")
+        shot("app-pro-buy")
+        app.terminate()
+        app.launchArguments = ["-ksProTest", "pro"]            // back to the unlocked tier for the other captures
+        app.launch()
+        XCTAssertTrue(app.buttons["Pro"].firstMatch.waitForExistence(timeout: 8))
+    }
+
     /// Opens every panel and captures it, so layout can be judged from screenshots.
     func testPanelTour() throws {
         let (app, field) = openKeyboard()

@@ -1,6 +1,6 @@
 # KeyStone Keyboard
 
-A custom iPhone and iPad keyboard that feels like the stock one: swipe typing, autocorrect, suggestions, emoji with search, GIF search, clipboard history, themes and gestures. Everything runs on the device. What you type never leaves it.
+A custom iPhone keyboard that feels like the stock one: swipe typing, autocorrect, suggestions, emoji with search, GIF search, clipboard history, themes and gestures. Everything runs on the device. What you type never leaves it.
 
 Open source under the **GNU AGPL v3 or later** so anyone can check there is nothing to hide. The App Store build is built from this repository.
 

@@ -9,7 +9,12 @@ struct KeyStoneApp: App {
     @State private var store = ProStore.shared
     var body: some Scene {
         WindowGroup {
-            RootView().environment(store).task { store.start() }
+            RootView().environment(store).task {
+                // Screenshot runs choose the tier to show. Ignored by App Store and TestFlight builds.
+                let args = ProcessInfo.processInfo.arguments
+                if let i = args.firstIndex(of: "-ksProTest"), i + 1 < args.count { store.setTestOverride(args[i + 1] == "pro") }
+                store.start()
+            }
         }
     }
 }
