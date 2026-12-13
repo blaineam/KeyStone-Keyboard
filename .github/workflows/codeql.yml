@@ -20,6 +20,9 @@ jobs:
           - { language: swift, build-mode: manual }
     steps:
       - uses: actions/checkout@v4
+      - name: Tools (before CodeQL starts tracing)
+        if: matrix.language == 'swift'
+        run: brew install xcodegen
       - uses: github/codeql-action/init@v3
         with:
           languages: ${{ matrix.language }}
@@ -29,7 +32,6 @@ jobs:
         env:
           KLIPY_APP_KEY: ${{ secrets.KLIPY_APP_KEY }}
         run: |
-          brew install xcodegen
           Tools/generate-klipy.sh
           xcodegen generate
           xcodebuild -project KeyStone.xcodeproj -scheme KeyStone -configuration Debug \
