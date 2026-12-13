@@ -43,6 +43,54 @@ final class TouchSpy: UIGestureRecognizer {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { finish(touches) }
     override func reset() { }
 }
+final class BareGrid: UIView {
+    var onKey: ((String) -> Void)?
+    private let rows: [[String]] = [
+        ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
+        ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
+        ["⇧", "z", "x", "c", "v", "b", "n", "m", "⌫"],
+        ["🌐", "↺", "space", "⏎"],
+    ]
+    private var labels: [(UILabel, Int, Int)] = []
+    override init(frame: CGRect) {
+        super.init(frame: frame); isMultipleTouchEnabled = true
+        for (r, row) in rows.enumerated() { for (c, k) in row.enumerated() {
+            let l = UILabel(); l.text = k == "space" ? " " : k; l.textAlignment = .center; l.font = .systemFont(ofSize: 22)
+            l.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.32, alpha: 1) : .white }
+            l.textColor = .label; l.layer.cornerRadius = 5; l.clipsToBounds = true; addSubview(l); labels.append((l, r, c))
+        } }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    private func spec(_ r: Int, _ c: Int) -> (x: CGFloat, w: CGFloat) {
+        let u = bounds.width / 10
+        switch r {
+        case 0: return (CGFloat(c) * u, u)
+        case 1: return (u / 2 + CGFloat(c) * u, u)
+        case 2: return c == 0 ? (0, 1.5 * u) : (c == 8 ? (8.5 * u, 1.5 * u) : (1.5 * u + CGFloat(c - 1) * u, u))
+        default:
+            switch c {
+            case 0: return (0, 1.5 * u)
+            case 1: return (1.5 * u, 1.5 * u)
+            case 2: return (3 * u, 5 * u)
+            default: return (8 * u, 2 * u)
+            }
+        }
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let rh = bounds.height / 4
+        for (l, r, c) in labels { let s = spec(r, c); l.frame = CGRect(x: s.x + 2, y: CGFloat(r) * rh + 3, width: s.w - 4, height: rh - 6) }
+    }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        for t in touches {
+            let p = t.location(in: self); Diag.bump("began")
+            let r = min(max(Int(p.y / (bounds.height / 4)), 0), 3)
+            guard let (_, rr, c) = labels.first(where: { $0.1 == r && p.x >= spec($0.1, $0.2).x && p.x < spec($0.1, $0.2).x + spec($0.1, $0.2).w }) ?? labels.last(where: { $0.1 == r }) else { continue }
+            let k = rows[rr][c]; Diag.log("bare down \(k)")
+            onKey?(k == "space" ? " " : (k == "⇧" ? "" : k))
+        }
+    }
+}
 final class KeyboardRootView: UIInputView, UIInputViewAudioFeedback {
     var enableInputClicksWhenVisible: Bool { true }
     weak var gridRef: UIView?
@@ -117,6 +165,30 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     private var tokenEdited = false
     var proxy: UITextDocumentProxy { textDocumentProxy }
 
+    // MARK: Bare test keyboard
+    /// A deliberately tiny keyboard: letters, space, delete, and a key to leave. No toolbar, popups, overlay, spies, haptics,
+    /// sound, suggestions or Settings. If this still loses touches the cause is outside our views.
+    private var isBare = false
+    private func buildBare() {
+        isBare = true
+        view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.16, alpha: 1) : UIColor(white: 0.82, alpha: 1) }
+        let bare = BareGrid(); bare.translatesAutoresizingMaskIntoConstraints = false
+        bare.onKey = { [weak self] s in
+            switch s {
+            case "⌫": self?.proxy.deleteBackward()
+            case "⏎": self?.proxy.insertText("\n")
+            case "🌐": self?.advanceToNextInputMode()
+            case "↺": Settings.shared.bareMode = false; self?.proxy.insertText("[bare mode off: reopen the keyboard]")
+            default: self?.proxy.insertText(s)
+            }
+        }
+        view.addSubview(bare)
+        let h = view.heightAnchor.constraint(equalToConstant: 232); h.priority = .defaultHigh
+        NSLayoutConstraint.activate([h, bare.topAnchor.constraint(equalTo: view.topAnchor), bare.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                                     bare.leadingAnchor.constraint(equalTo: view.leadingAnchor), bare.trailingAnchor.constraint(equalTo: view.trailingAnchor)])
+        Diag.log("BARE KEYBOARD")
+    }
+
     // MARK: Lifecycle
 
     override func loadView() {
@@ -128,6 +200,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        if settings.bareMode { buildBare(); return }
         grid.delegate = self; grid.overlay = overlay
         (inputView as? KeyboardRootView)?.gridRef = grid
         if !settings.minimalMode { WindowSpy.install()
@@ -195,6 +268,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     private let linkTarget = LinkTarget()
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        if isBare { return }
         rateLink?.invalidate(); rateLink = nil
         if settings.fullRate {
             let l = CADisplayLink(target: linkTarget, selector: #selector(LinkTarget.tick(_:)))
@@ -211,15 +285,16 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         bar.setClipboardBadge(!settings.clipboardAuto && clipboard.hasUnseenChange)
     }
     override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated); saveLearning(); saveScore(); rateLink?.invalidate(); rateLink = nil
+        super.viewDidDisappear(animated); if isBare { return }; saveLearning(); saveScore(); rateLink?.invalidate(); rateLink = nil
     }
     // The host reports every edit we make back to us. Ignore those echoes; only react when something else changed the text.
     private var idleOfLocalEdits: Bool { Date().timeIntervalSince(lastLocalEdit) > 0.6 }
     override func textDidChange(_ textInput: UITextInput?) {
+        if isBare { return }
         externalChange(); guard idleOfLocalEdits else { return }
         refreshAppearance(); refreshReturnKey(); refreshState()
     }
-    override func selectionDidChange(_ textInput: UITextInput?) { externalChange(); guard idleOfLocalEdits else { return }; refreshState() }
+    override func selectionDidChange(_ textInput: UITextInput?) { if isBare { return }; externalChange(); guard idleOfLocalEdits else { return }; refreshState() }
     private func externalChange() { if Date().timeIntervalSince(lastLocalEdit) > 0.6 { tailValid = false } }
 
     private nonisolated static func loadResources(userURL: URL) -> (SuggestionEngine, SwipeDecoder, EmojiIndex)? {

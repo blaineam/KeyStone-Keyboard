@@ -51,6 +51,8 @@ final class Settings {
     var fullRate: Bool { get { b("fullRate") } set { set("fullRate", newValue) } }
     /// Test switch: use the system's default keyboard view instead of KeyStone's own UIInputView (applies next time it opens).
     var plainView: Bool { get { b("plainView") } set { set("plainView", newValue) } }
+    /// Test switch: replaces the whole keyboard with a bare letter grid to tell whether touches are lost by the extension itself.
+    var bareMode: Bool { get { b("bareMode") } set { set("bareMode", newValue) } }
     var twoTone: Bool { get { b("twoTone") } set { set("twoTone", newValue) } }
     var haptics: Bool { get { b("haptics") } set { set("haptics", newValue) } }
     var keyClick: Bool { get { b("keyClick") } set { set("keyClick", newValue) } }
