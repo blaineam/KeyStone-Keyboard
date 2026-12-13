@@ -381,5 +381,12 @@ final class KeyboardProbeTests: XCTestCase {
         XCTAssertEqual(value.trimmingCharacters(in: .whitespaces), "Thank you")
         XCTAssertTrue(app.buttons["for"].firstMatch.waitForExistence(timeout: 4) || app.buttons["can"].firstMatch.exists, "no prediction after 'you '")
         shot("next-word-2")
+        // The tools are one tap away while predictions show, and stay until the next word is typed.
+        let tools = app.buttons["showTools"].firstMatch
+        XCTAssertTrue(tools.exists, "no tools button beside the predictions")
+        tools.tap()
+        XCTAssertTrue(app.buttons["settings"].firstMatch.waitForExistence(timeout: 3), "tools did not come back")
+        XCTAssertFalse(app.buttons["for"].firstMatch.exists)
+        shot("next-word-tools")
     }
 }

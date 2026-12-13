@@ -89,6 +89,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         ])
         bar.onPick = { [weak self] in self?.pick($0) }
         bar.onTool = { [weak self] in self?.tool($0) }
+        bar.onShowTools = { [weak self] in self?.gridTick(); self?.toolsPinned = true; self?.bar.showTools() }
         bar.onSwipe = { [weak self] down in self?.stepNumberRow(down: down) }
         bar.onDigit = { [weak self] d in self?.gridTick(); self?.typeText(d) }
         bar.onLongPress = { [weak self] in self?.gridTick(); self?.showSettings() }
@@ -466,6 +467,8 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: w)   // only when typing pauses, never between fast keystrokes
     }
     private var pendingToken = ""
+    /// The user asked for the tools instead of next-word predictions; holds until they type another word.
+    private var toolsPinned = false
 
     private func updateSuggestions() {
         suggestGen += 1          // anything still being looked up is now stale
@@ -477,7 +480,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
             if let s = swipeAlternatives { bar.show(SuggestionResult(slots: s.alts.map { Suggestion($0, .word) })); return }
             // After a finished word and one space: the words likely to come next.
             let before = ctxBefore()
-            if settings.nextWord, let engine, before.hasSuffix(" "), !before.hasSuffix("  ") {
+            if settings.nextWord, !toolsPinned, let engine, before.hasSuffix(" "), !before.hasSuffix("  ") {
                 engineLock.lock(); let next = engine.predictions(before: before); engineLock.unlock()
                 if !next.isEmpty {
                     pendingResult = SuggestionResult(); pendingToken = ""
@@ -486,6 +489,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
             }
             pendingResult = SuggestionResult(); pendingToken = ""; bar.showTools(); return
         }
+        toolsPinned = false
         guard let engine else { bar.showTools(); return }
         // The lookup runs off the main thread so a tap is never kept waiting; only the newest result is shown.
         let gen = suggestGen, swaps = settings.emojiSwaps, prev = previousWord(before: token)

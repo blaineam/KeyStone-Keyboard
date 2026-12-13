@@ -11,6 +11,9 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
     var onSwipe: ((_ down: Bool) -> Void)?
     var onHandleTap: (() -> Void)?
     var onLongPress: (() -> Void)?
+    /// The button beside the suggestions that brings the tools back.
+    var onShowTools: (() -> Void)?
+    private let toolsButton = UIButton(type: .system)
 
     private let toolStack = UIStackView()
     private let suggestStack = UIStackView()
@@ -69,7 +72,7 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
             s.translatesAutoresizingMaskIntoConstraints = false
             addSubview(s)
             NSLayoutConstraint.activate([
-                s.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4), s.trailingAnchor.constraint(equalTo: undoStack.leadingAnchor),
+                s.leadingAnchor.constraint(equalTo: leadingAnchor, constant: s === suggestStack ? 42 : 4), s.trailingAnchor.constraint(equalTo: undoStack.leadingAnchor),
                 s.topAnchor.constraint(equalTo: topAnchor), s.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
             ])
         }
@@ -90,6 +93,16 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
             suggestStack.addArrangedSubview(b)
         }
         suggestStack.isHidden = true
+        // Suggestions take the tools' place, so the tools stay one tap away.
+        toolsButton.setImage(UIImage(systemName: "square.grid.2x2", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)), for: .normal)
+        toolsButton.tintColor = Theme.iconColor; toolsButton.accessibilityLabel = "showTools"; toolsButton.isHidden = true
+        toolsButton.addAction(UIAction { [weak self] _ in self?.onShowTools?() }, for: .touchUpInside)
+        toolsButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(toolsButton)
+        NSLayoutConstraint.activate([
+            toolsButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2), toolsButton.widthAnchor.constraint(equalToConstant: 40),
+            toolsButton.topAnchor.constraint(equalTo: topAnchor), toolsButton.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+        ])
 
         handle.backgroundColor = UIColor.label.withAlphaComponent(0.25); handle.layer.cornerRadius = 2
         handle.isUserInteractionEnabled = false
@@ -198,13 +211,13 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
         digitMode = on
         digitStack.isHidden = !on
         toolStack.isHidden = on || showingSuggestions
-        suggestStack.isHidden = on || !showingSuggestions
+        suggestStack.isHidden = on || !showingSuggestions; toolsButton.isHidden = suggestStack.isHidden
         badge.alpha = (on || showingSuggestions) ? 0 : 1
         setUndoRedoVisible(undoVisible)
     }
     /// Re-colours the toolbar glyphs for the current theme.
     func applyTheme() {
-        for b in Array(toolButtons.values) + [undoButton, redoButton] { b.tintColor = Theme.iconColor }
+        for b in Array(toolButtons.values) + [undoButton, redoButton, toolsButton] { b.tintColor = Theme.iconColor }
         badge.backgroundColor = Theme.accent
     }
     func setClipboardBadge(_ on: Bool) { badge.isHidden = !on; badge.backgroundColor = Theme.accent }
@@ -212,7 +225,7 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
     func showTools() {
         guard !digitMode, showingSuggestions else { return }
         showingSuggestions = false; shown = []
-        suggestStack.isHidden = true; toolStack.isHidden = false
+        suggestStack.isHidden = true; toolStack.isHidden = false; toolsButton.isHidden = true
         badge.alpha = 1
     }
 
@@ -221,7 +234,7 @@ final class SuggestionBar: UIView, UIGestureRecognizerDelegate {
         guard !result.slots.isEmpty else { showTools(); return }
         shown = Array(result.slots.prefix(3))
         showingSuggestions = true
-        toolStack.isHidden = true; suggestStack.isHidden = false; badge.alpha = 0
+        toolStack.isHidden = true; suggestStack.isHidden = false; toolsButton.isHidden = false; badge.alpha = 0
         for (i, b) in suggestButtons.enumerated() {
             guard i < shown.count else { b.isHidden = true; continue }
             let s = shown[i]
