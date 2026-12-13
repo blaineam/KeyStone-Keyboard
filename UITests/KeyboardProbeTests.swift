@@ -331,4 +331,27 @@ final class KeyboardProbeTests: XCTestCase {
         }
         print("PROBE field: \(field.value as? String ?? "nil")")
     }
+
+    /// Types misspelled and lowercase words on the real keyboard and prints what the field ends up holding.
+    func testAutocorrect() throws {
+        let (app, field) = openKeyboard()
+        let barH: CGFloat = 44, rowH: CGFloat = 54
+        let undo = app.buttons["undo"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 8), "KeyStone keyboard is not showing")
+        let top = undo.frame.midY - barH / 2, width = app.frame.width
+        func pt(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
+        let rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]; let offs: [CGFloat] = [0, 0.5, 1.5]
+        for c in "teh iphone dont work on monday so i called recieve youtube " {
+            if c == " " { pt(width / 2, top + barH + rowH * 3 + rowH / 2).tap() }
+            else if let r = rows.firstIndex(where: { $0.contains(c) }), let i = rows[r].firstIndex(of: c) {
+                let col = CGFloat(rows[r].distance(from: rows[r].startIndex, to: i))
+                pt(width * (offs[r] + col + 0.5) / 10, top + barH + rowH * CGFloat(r) + rowH / 2).tap()
+            }
+            usleep(180_000)
+        }
+        sleep(1); shot("autocorrect")
+        let value = field.value as? String ?? "nil"
+        print("PROBE autocorrect: \(value)")
+        XCTAssertEqual(value.trimmingCharacters(in: .whitespaces), "The iPhone don't work on Monday so I called receive YouTube")
+    }
 }

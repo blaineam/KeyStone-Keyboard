@@ -199,3 +199,53 @@ private func realEmoji() throws -> EmojiIndex {
         #expect(abs(s.accuracyToday - 0.9) < 0.0001)
     }
 }
+
+/// Runs against the word list and proper-form table the keyboard ships.
+@Suite struct ShippedAutocorrectTests {
+    static let engine: SuggestionEngine = {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../Keyboard/Resources")
+        let proper = ProperForms(text: try! String(contentsOf: dir.appendingPathComponent("casing.en.txt"), encoding: .utf8))
+        let lex = Lexicon(tsv: try! String(contentsOf: dir.appendingPathComponent("en.lex.txt"), encoding: .utf8), extraWords: proper.words)
+        return SuggestionEngine(lexicon: lex, proper: proper)
+    }()
+    func fix(_ typed: String) -> String { Self.engine.suggest(for: typed, emojiSwaps: false).autocorrect ?? typed }
+
+    @Test func capitalisesBrandsAndProperNouns() {
+        for (typed, want) in [("iphone", "iPhone"), ("Iphone", "iPhone"), ("ipad", "iPad"), ("macbook", "MacBook"), ("youtube", "YouTube"),
+                              ("facebook", "Facebook"), ("wifi", "Wi-Fi"), ("github", "GitHub"), ("monday", "Monday"), ("january", "January"),
+                              ("california", "California"), ("christmas", "Christmas"), ("usa", "USA"), ("i", "I"), ("mcdonalds", "McDonald's")] {
+            #expect(fix(typed) == want, "\(typed)")
+        }
+    }
+    @Test func leavesOrdinaryWordsAlone() {
+        for w in ["apple", "amazon", "target", "may", "march", "will", "rose", "mark", "windows", "it", "us", "hello", "the", "pin", "led"] { #expect(fix(w) == w, "\(w)") }
+        #expect(fix("iPhone") == "iPhone"); #expect(fix("Monday") == "Monday"); #expect(fix("IPHONE") == "IPHONE"); #expect(fix("I") == "I")
+    }
+    @Test func fixesContractions() {
+        for (typed, want) in [("dont", "don't"), ("Dont", "Don't"), ("cant", "can't"), ("im", "I'm"), ("i'm", "I'm"), ("ive", "I've"), ("thats", "that's"), ("alot", "a lot")] {
+            #expect(fix(typed) == want, "\(typed)")
+        }
+    }
+    @Test func correctsMisspellingsToProperForms() {
+        #expect(fix("iphne") == "iPhone"); #expect(fix("youtub") == "YouTube"); #expect(fix("facebok") == "Facebook");
+        let s = Self.engine.suggest(for: "iph", emojiSwaps: false).slots.map(\.text)
+        #expect(s.contains("iPhone"))
+    }
+    @Test func correctsCommonTypos() {
+        let pairs = [("teh","the"),("hte","the"),("adn","and"),("recieve","receive"),("definately","definitely"),("seperate","separate"),("tommorow","tomorrow"),
+                     ("becuase","because"),("wich","which"),("thier","their"),("freind","friend"),("occured","occurred"),("untill","until"),("wierd","weird"),
+                     ("acheive","achieve"),("beleive","believe"),("goverment","government"),("happend","happened"),("realy","really"),("somthing","something"),
+                     ("probaly","probably"),("tonigt","tonight"),("thnks","thanks"),("plese","please"),("abput","about"),("yiu","you"),("anf","and"),("tge","the"),
+                     ("ypu","you"),("waht","what"),("jsut","just"),("taht","that"),("didnt","didn't"),("helo","hello"),("wrok","work"),("wokr","work"),
+                     ("meetign","meeting"),("tomorow","tomorrow"),("litle","little"),("peopel","people"),("goign","going"),("mornign","morning"),
+                     ("thsi","this"),("whta","what"),("konw","know"),("liek","like"),("tiem","time"),("soem","some")]
+        let missed = pairs.filter { fix($0.0) != $0.1 }.map { "\($0.0)->\(fix($0.0))" }
+        #expect(missed.isEmpty, "\(missed)")
+        for w in ["form", "gonna", "wanna", "from", "there", "their"] { #expect(fix(w) == w) }
+    }
+    @Test func undoneReplacementsStayUndone() {
+        let e = SuggestionEngine(lexicon: Self.engine.lexicon, proper: Self.engine.proper)
+        e.user.reject(typed: "iphone", replacement: "iPhone")
+        #expect(e.suggest(for: "iphone", emojiSwaps: false).autocorrect == nil)
+    }
+}

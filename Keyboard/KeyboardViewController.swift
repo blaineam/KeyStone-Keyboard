@@ -178,8 +178,9 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
               let emojiURL = Bundle.main.url(forResource: "emoji.en", withExtension: "tsv"),
               let lexText = try? String(contentsOf: lexURL, encoding: .utf8),
               let emojiText = try? String(contentsOf: emojiURL, encoding: .utf8) else { return nil }
-        let lex = Lexicon(tsv: lexText), emoji = EmojiIndex(tsv: emojiText)
-        return (SuggestionEngine(lexicon: lex, user: UserLexicon.load(from: userURL), emoji: emoji), SwipeDecoder(lexicon: lex), emoji)
+        let proper = Bundle.main.url(forResource: "casing.en", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map(ProperForms.init(text:)) ?? ProperForms()
+        let lex = Lexicon(tsv: lexText, extraWords: proper.words), emoji = EmojiIndex(tsv: emojiText)
+        return (SuggestionEngine(lexicon: lex, user: UserLexicon.load(from: userURL), emoji: emoji, proper: proper), SwipeDecoder(lexicon: lex), emoji)
     }
     private func loadData() {
         let url = userLexiconURL
@@ -188,6 +189,24 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
             guard let self, let (engine, decoder, emoji) = loaded else { return }
             self.engine = engine; self.decoder = decoder; self.emojiIndex = emoji
             self.refreshState()
+            self.loadSystemLexicon()
+        }
+    }
+    /// The user's own text replacements (Settings > General > Keyboard > Text Replacement) and the names in their contacts,
+    /// as iOS hands them to keyboards. A contact name that is also an ordinary word ("Will", "Rose") is left alone.
+    private func loadSystemLexicon() {
+        requestSupplementaryLexicon { [weak self] lexicon in
+            let pairs = lexicon.entries.map { ($0.userInput, $0.documentText) }
+            DispatchQueue.main.async {
+                guard let self, let engine = self.engine else { return }
+                self.engineLock.lock(); defer { self.engineLock.unlock() }
+                for (typed, text) in pairs {
+                    let key = typed.lowercased()
+                    guard !key.isEmpty, !key.contains(" "), text != key else { continue }
+                    if text.lowercased() == key { if engine.lexicon.contains(key) || engine.proper[key] != nil { continue } }
+                    engine.proper.add(typed: key, replacement: text)
+                }
+            }
         }
     }
     // MARK: Typing score (counts only; nothing typed is stored)
@@ -661,6 +680,9 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         let token = currentToken()
         switch s.kind {
         case .typed:
+            if pendingToken == token, let fix = pendingResult.autocorrect {     // choosing what was typed over a correction teaches it
+                engineLock.lock(); engine?.user.reject(typed: token, replacement: fix); engineLock.unlock()
+            }
             learnCurrentToken(); lastAutocorrect = nil
             pendingResult.autocorrect = nil
             insert(" ")
@@ -767,7 +789,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         if let sink, let w = decoder.decode(unitPath.map { SwipePoint(x: Double($0.x), y: Double($0.y)) }, limit: 1).first?.word { sink.sinkType(w); return }
         let results = decoder.decode(unitPath.map { SwipePoint(x: Double($0.x), y: Double($0.y)) }, limit: 5)
         guard let top = results.first else { return }
-        func styled(_ w: String) -> String { shift != .off ? w.prefix(1).uppercased() + w.dropFirst() : w }
+        func styled(_ w: String) -> String { engine?.display(w, like: shift != .off ? "Aa" : "a") ?? (shift != .off ? w.prefix(1).uppercased() + w.dropFirst() : w) }
         let word = styled(top.word)
         let before = ctxBefore()
         let lead = (before.last.map { !$0.isWhitespace && !"([{“\"'".contains($0) } ?? false) ? " " : ""

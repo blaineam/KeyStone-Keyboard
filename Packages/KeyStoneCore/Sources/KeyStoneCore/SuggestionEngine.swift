@@ -20,9 +20,33 @@ public final class SuggestionEngine: @unchecked Sendable {
     public let lexicon: Lexicon
     public var user: UserLexicon
     public let emoji: EmojiIndex?
+    /// Proper capitalisation, contractions and the user's text replacements.
+    public var proper: ProperForms
 
-    public init(lexicon: Lexicon, user: UserLexicon = UserLexicon(), emoji: EmojiIndex? = nil) {
-        self.lexicon = lexicon; self.user = user; self.emoji = emoji
+    public init(lexicon: Lexicon, user: UserLexicon = UserLexicon(), emoji: EmojiIndex? = nil, proper: ProperForms = ProperForms()) {
+        self.lexicon = lexicon; self.user = user; self.emoji = emoji; self.proper = proper
+    }
+
+    /// How a dictionary word should be written given what was typed: its proper form when it has one ("iPhone", "Monday"),
+    /// otherwise the word in the typed word's case.
+    public func display(_ word: String, like typed: String) -> String {
+        if let p = proper[word], ProperForms.key(for: p) == word.lowercased() { return Self.applyCase(p, like: typed) }
+        return Self.matchCase(word, like: typed)
+    }
+
+    /// The fixed replacement for a typed word, if it has one and the user has not undone it before. Words typed in capitals
+    /// are left alone.
+    func properReplacement(for token: String) -> String? {
+        let lower = token.lowercased()
+        guard let p = proper[lower] else { return nil }
+        if token.count > 1, token == token.uppercased(), token != lower { return nil }
+        let out = Self.applyCase(p, like: token)
+        return out == token || user.isRejected(typed: lower, replacement: p) ? nil : out
+    }
+
+    /// Forms with their own capitals are used as written; all-lowercase ones ("don't") follow the typed word's case.
+    static func applyCase(_ form: String, like typed: String) -> String {
+        form == form.lowercased() ? matchCase(form, like: typed) : form
     }
 
     /// A tap that lands near the edge between two keys is ambiguous. Given the letters already typed in the word, says whether the
@@ -59,14 +83,18 @@ public final class SuggestionEngine: @unchecked Sendable {
 
         var slots: [Suggestion] = []
         var auto: String?
-        if !known, token.count >= 3, let (c, cost) = correctionWithCost(for: lower), !user.isRejected(typed: lower, replacement: c) {
-            let cased = Self.matchCase(c, like: token)
-            if cost <= 1.25 { auto = cased }
+        if let fixed = properReplacement(for: token) {
+            auto = fixed
+            slots = [Suggestion(token, .typed), Suggestion(fixed, .correction)]
+            if let n = comps.first(where: { display($0.word, like: token) != fixed }) { slots.append(Suggestion(display(n.word, like: token), .word)) }
+        } else if !known, token.count >= 3, let (c, cost) = correctionWithCost(for: lower), !user.isRejected(typed: lower, replacement: c) {
+            let cased = display(c, like: token)
+            if cost <= (token.count >= 7 ? 1.6 : 1.25) { auto = cased }      // long words can absorb two slips
             slots = [Suggestion(token, .typed), Suggestion(cased, .correction)]
-            if let n = comps.first(where: { $0.word != c }) { slots.append(Suggestion(Self.matchCase(n.word, like: token), .word)) }
+            if let n = comps.first(where: { $0.word != c }) { slots.append(Suggestion(display(n.word, like: token), .word)) }
         } else {
             slots = [Suggestion(token, .typed)]
-            for c in comps.prefix(2) { slots.append(Suggestion(Self.matchCase(c.word, like: token), .word)) }
+            for c in comps.prefix(2) { slots.append(Suggestion(display(c.word, like: token), .word)) }
         }
         if emojiSwaps, let hit = emoji?.suggest(forWord: lower, limit: 1).first {
             if slots.count >= 3 { slots[2] = Suggestion(hit.emoji, .emoji) } else { slots.append(Suggestion(hit.emoji, .emoji)) }
@@ -91,6 +119,9 @@ public final class SuggestionEngine: @unchecked Sendable {
         guard t.allSatisfy({ ($0 >= 97 && $0 <= 122) || $0 == 39 }), t.count >= 3, let first = t.first(where: { $0 != 39 }) else { return nil }
         var firsts: [UInt8] = [first]
         for (ch, _) in KeyGeometry.centers where Self.adjacent(Character(UnicodeScalar(first)), ch) { firsts.append(ch.asciiValue!) }
+        // Swapping the first two letters ("hte") starts the word with the second typed letter.
+        let swapped: UInt8? = t.count >= 2 && t[1] != 39 && !firsts.contains(t[1]) ? t[1] : nil
+        if let swapped { firsts.append(swapped) }
         var best: (word: String, score: Double, cost: Double)?
         var scratch = [Double](repeating: 0, count: 3 * 40)
         for f in firsts {
@@ -98,11 +129,12 @@ public final class SuggestionEngine: @unchecked Sendable {
                 let e = lexicon.entries[Int(idx)]
                 let w = Array(e.word.utf8)
                 if abs(w.count - t.count) > 2 || e.word == typed { continue }
+                if f == swapped, !(w.count >= 2 && w[1] == first) { continue }      // only real first-two-letter swaps
                 guard let cost = Self.editCost(t, w, limit: 1.75, scratch: &scratch) else { continue }
                 var score = cost * 2.2 - log(e.frequency) * 0.15
                 if w.last == t.last { score -= 0.35 }
                 if w.count == t.count + 1, Self.isSubsequence(t, w) { score -= 0.8 }        // exactly one letter missing: a dropped key press
-                if f != first { score += 0.5 }
+                if f != first, f != swapped { score += 0.5 }
                 if best == nil || score < best!.score { best = (e.word, score, cost) }
             }
         }

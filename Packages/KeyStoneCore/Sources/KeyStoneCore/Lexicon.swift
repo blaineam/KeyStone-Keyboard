@@ -26,13 +26,18 @@ public final class Lexicon: @unchecked Sendable {
     }
 
     /// Parses "word<TAB>frequency" lines.
-    public convenience init(tsv: String) {
+    public convenience init(tsv: String, extraWords: [String] = [], extraFrequency: Double = 400_000) {
         var out: [LexiconEntry] = []
         out.reserveCapacity(60_000)
         for line in tsv.split(separator: "\n", omittingEmptySubsequences: true) {
             let parts = line.split(separator: "\t")
             guard parts.count == 2, let f = Double(parts[1]) else { continue }
             out.append(LexiconEntry(word: String(parts[0]), frequency: f))
+        }
+        // Proper nouns the word list lacks, so they complete and misspellings correct to them.
+        var have = Set(out.map { $0.word.lowercased() })
+        for w in extraWords where w.utf8.count >= 2 && w.utf8.allSatisfy({ ($0 >= 97 && $0 <= 122) || $0 == 39 }) && have.insert(w).inserted {
+            out.append(LexiconEntry(word: w, frequency: extraFrequency))
         }
         self.init(entries: out)
     }
