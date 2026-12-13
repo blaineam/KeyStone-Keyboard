@@ -103,6 +103,16 @@ private func realEmoji() throws -> EmojiIndex {
         for (typo, want) in cases where e.correction(for: typo) != want { wrong.append("\(typo)→\(e.correction(for: typo) ?? "nil") (want \(want))") }
         #expect(wrong.isEmpty, "\(wrong)")
     }
+    /// A tap near the edge between two keys goes to the letter that continues a real word.
+    @Test func ambiguousTapsFollowContext() throws {
+        let e = SuggestionEngine(lexicon: try realLexicon())
+        #expect(e.prefersNeighbour(prefix: "thab", touched: "b", neighbour: "n", nearness: 0.5) == false)   // prefix itself is not a word start
+        #expect(e.prefersNeighbour(prefix: "tha", touched: "b", neighbour: "n", nearness: 0.5))              // than/thank, not "thab"
+        #expect(e.prefersNeighbour(prefix: "jumpe", touched: "s", neighbour: "d", nearness: 0.5))            // jumped
+        #expect(e.prefersNeighbour(prefix: "th", touched: "e", neighbour: "r", nearness: 0.9) == false)      // "the" stays "the"
+        #expect(e.prefersNeighbour(prefix: "", touched: "t", neighbour: "r", nearness: 1) == false)          // no context, no change
+        #expect(e.prefersNeighbour(prefix: "do", touched: "g", neighbour: "f", nearness: 1) == false)        // dog stays dog
+    }
     @Test func knownWordsAreNotCorrected() throws {
         let e = SuggestionEngine(lexicon: try realLexicon())
         for w in ["hello", "keyboard", "running", "swift"] { #expect(e.suggest(for: w).autocorrect == nil, "\(w)") }

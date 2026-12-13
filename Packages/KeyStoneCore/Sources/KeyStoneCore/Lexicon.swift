@@ -58,6 +58,15 @@ public final class Lexicon: @unchecked Sendable {
         return lo
     }
 
+    /// Total frequency of every word that starts with `prefix`, the prefix itself included. 0 when no word does.
+    public func prefixWeight(_ prefix: String) -> Double {
+        let p = prefix.lowercased()
+        guard !p.isEmpty else { return 0 }
+        var sum = 0.0, i = lowerBound(p)
+        while i < entries.count, entries[i].word.hasPrefix(p) { sum += entries[i].frequency; i += 1 }
+        return sum
+    }
+
     /// Most frequent words starting with `prefix` (excluding the prefix itself).
     public func completions(prefix: String, limit: Int) -> [LexiconEntry] {
         let p = prefix.lowercased()

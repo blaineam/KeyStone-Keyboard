@@ -203,6 +203,8 @@ protocol KeyGridDelegate: AnyObject {
     func gridSwipe(unitPath: [CGPoint])
     func gridAlternates(for text: String) -> [String]
     func gridGlobe(view: UIView, event: UIEvent?)
+    /// A tap near the edge between two letter keys: true when the neighbour fits the word being typed better.
+    func gridPrefersNeighbour(touched: String, neighbour: String, nearness: Double) -> Bool
     func gridVerticalSwipe(down: Bool)       // a quick straight up or down swipe on the keys
 }
 
@@ -356,6 +358,19 @@ final class KeyGrid: UIView {
         return keys.first { p.x >= $0.frame.minX && p.x < $0.frame.maxX } ?? last
     }
 
+    /// The letter key next door when the touch is within the outer 22% of a letter key, and how close to the shared edge it is.
+    private func ambiguousNeighbour(of key: KeyView, at p: CGPoint) -> (KeyView, Double)? {
+        guard case .char = key.spec.kind, key.text.count == 1, key.text.first?.isLetter == true,
+              let row = rows.first(where: { $0.keys.contains { $0 === key } }), let i = row.keys.firstIndex(where: { $0 === key }) else { return nil }
+        let zone = key.frame.width * 0.22
+        let dl = p.x - key.frame.minX, dr = key.frame.maxX - p.x
+        let j = dl < dr ? i - 1 : i + 1, d = min(dl, dr)
+        guard d < zone, d >= 0, row.keys.indices.contains(j) else { return nil }
+        let nb = row.keys[j]
+        guard case .char = nb.spec.kind, nb.text.count == 1, nb.text.first?.isLetter == true else { return nil }
+        return (nb, Double(1 - d / zone))
+    }
+
     /// Converts a grid point to the decoder's unit space (qwerty row 0 at y 0..1, x in key widths).
     func unitPoint(_ p: CGPoint) -> CGPoint {
         CGPoint(x: p.x / (bounds.width / 10), y: p.y / rowHeight - CGFloat(letterRowOffset))
@@ -374,7 +389,10 @@ final class KeyGrid: UIView {
             Diag.bump("began")
             let late = Int((ProcessInfo.processInfo.systemUptime - t.timestamp) * 1000)
             if late > 50 { Diag.bump("lag50") }; if late > 150 { Diag.bump("lag150") }; Diag.max("lagMaxMs", late)
-            guard let key = keyAt(p) else { Diag.log("began nokey"); continue }
+            guard var key = keyAt(p) else { Diag.log("began nokey"); continue }
+            if let (nb, nearness) = ambiguousNeighbour(of: key, at: p), delegate?.gridPrefersNeighbour(touched: key.text, neighbour: nb.text, nearness: nearness) == true {
+                Diag.bump("ctxPick"); Diag.log("context \(key.text)->\(nb.text)"); key = nb
+            }
             Diag.log("down \(key.text.isEmpty ? "\(key.spec.kind)" : key.text) late=\(late)ms")
             if case .char = key.spec.kind { Diag.offset(dx: (p.x - key.frame.midX) / max(key.frame.width, 1), dy: (p.y - key.frame.midY) / max(rowHeight, 1)) }
             let track = Track(key: key, at: p, time: t.timestamp); tracks[t] = track

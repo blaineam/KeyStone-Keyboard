@@ -704,6 +704,12 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         if settings.keyClick { UIDevice.current.playInputClick() }
     }
 
+    func gridPrefersNeighbour(touched: String, neighbour: String, nearness: Double) -> Bool {
+        guard settings.autocorrect, sink == nil, !isPlainField, proxy.autocorrectionType != .no, let engine,
+              let t = touched.first, let n = neighbour.first else { return false }
+        return engine.prefersNeighbour(prefix: currentToken(), touched: t, neighbour: n, nearness: nearness)
+    }
+
     func gridTap(_ spec: KeySpec, text: String) {
         switch spec.kind {
         case .char: typeText(text)

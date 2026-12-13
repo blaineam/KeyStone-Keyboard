@@ -25,6 +25,21 @@ public final class SuggestionEngine: @unchecked Sendable {
         self.lexicon = lexicon; self.user = user; self.emoji = emoji
     }
 
+    /// A tap that lands near the edge between two keys is ambiguous. Given the letters already typed in the word, says whether the
+    /// neighbouring letter should be used instead of the touched one. `nearness` runs from 0 (edge of the ambiguous zone) to 1
+    /// (right on the boundary): the closer to the boundary, the less evidence is needed. Reads only the fixed dictionary, so it
+    /// is safe to call from the touch handler without a lock.
+    public func prefersNeighbour(prefix: String, touched: Character, neighbour: Character, nearness: Double) -> Bool {
+        let p = prefix.lowercased()
+        guard !p.isEmpty, p.allSatisfy({ $0.isLetter && $0.isASCII }) else { return false }
+        let wt = lexicon.prefixWeight(p + String(touched).lowercased())
+        let wn = lexicon.prefixWeight(p + String(neighbour).lowercased())
+        guard wn > 0 else { return false }
+        if wt == 0 { return true }                                   // the touched letter leads to no word at all
+        let ratio = 12 - 8 * min(max(nearness, 0), 1)                // 12x more likely at the zone's edge, 4x on the boundary
+        return wn > wt * ratio
+    }
+
     public func isKnown(_ word: String) -> Bool { lexicon.contains(word) || user.knows(word) }
 
     public func suggest(for token: String, emojiSwaps: Bool = true) -> SuggestionResult {
