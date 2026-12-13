@@ -226,7 +226,8 @@ final class ThemeCard: UIControl {
             name.topAnchor.constraint(equalTo: preview.bottomAnchor, constant: 4), name.leadingAnchor.constraint(equalTo: leadingAnchor), name.trailingAnchor.constraint(equalTo: trailingAnchor), name.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         addAction(UIAction { _ in tap() }, for: .touchUpInside)
-        accessibilityLabel = "theme-\(theme.id)"
+        isAccessibilityElement = true; accessibilityTraits = .button
+        accessibilityLabel = theme.name; accessibilityIdentifier = "theme-\(theme.id)"
     }
     required init?(coder: NSCoder) { fatalError() }
 }

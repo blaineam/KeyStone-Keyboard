@@ -53,8 +53,13 @@ final class KeyboardProbeTests: XCTestCase {
         tap("Keyboards"); tap("KeyStone")
         let sw = settings.switches.firstMatch
         XCTAssertTrue(sw.waitForExistence(timeout: 5))
-        if (sw.value as? String) != "1" { sw.tap(); sleep(1); if settings.alerts.buttons["Allow"].waitForExistence(timeout: 3) { settings.alerts.buttons["Allow"].tap() } }
-        print("PROBE full access: \(settings.switches.firstMatch.value as? String ?? "?")")
+        if (sw.value as? String) != "1" {
+            sw.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap(); sleep(1)
+            let sb = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            for host in [settings, sb] { let b = host.buttons["Allow"].firstMatch; if b.waitForExistence(timeout: 3) { b.tap(); break } }
+        }
+        sleep(1); shot("full-access")
+        print("PROBE full access: \(settings.switches.firstMatch.value as? String ?? "?") switches=\(settings.switches.allElementsBoundByIndex.map { "\($0.label)=\($0.value as? String ?? "?")" }) alerts=\(settings.alerts.buttons.allElementsBoundByIndex.map { $0.label })")
         settings.terminate()
     }
 
@@ -70,12 +75,12 @@ final class KeyboardProbeTests: XCTestCase {
         let app = XCUIApplication(); app.launch()
         let field = app.descendants(matching: .any)["tryfield"]
         XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap()
-        // Long-press the globe and choose KeyStone from the input-mode list.
-        let globe = app.buttons["Next keyboard"]
-        if globe.waitForExistence(timeout: 5) {
-            globe.press(forDuration: 1.2)
-            let item = app.staticTexts.matching(NSPredicate(format: "label == %@", "KeyStone")).allElementsBoundByIndex.last ?? app.buttons["KeyStone"]
-            if item.waitForExistence(timeout: 3) { item.tap() } else { print("PROBE no KeyStone in globe menu: \(app.staticTexts.allElementsBoundByIndex.map { $0.label })") }
+        // Tap the globe to step through keyboards until KeyStone (which has an undo button) is showing.
+        var n = 0
+        while !app.buttons["undo"].firstMatch.waitForExistence(timeout: 3) && n < 5 {
+            let globe = app.buttons["Next keyboard"].firstMatch
+            if globe.exists { globe.tap() } else { field.tap() }
+            n += 1
         }
         sleep(2)
         return (app, field)
@@ -177,8 +182,9 @@ final class KeyboardProbeTests: XCTestCase {
         let app = XCUIApplication(bundleIdentifier: "com.wemiller.keystone")
         app.launch(); sleep(3)
         shot("app-setup")
-        let pro = app.buttons["Get Pro"]
-        if pro.waitForExistence(timeout: 5) { pro.tap() } else { print("PROBE no Get Pro button") }
+        var pro = app.buttons["Get Pro"].firstMatch
+        if !pro.waitForExistence(timeout: 3) { pro = app.buttons["Pro"].firstMatch }
+        if pro.waitForExistence(timeout: 3) { pro.tap() } else { print("PROBE no Pro button") }
         sleep(4); shot("app-pro-sheet")
     }
 
@@ -251,52 +257,78 @@ final class KeyboardProbeTests: XCTestCase {
         for l in d.prefix(80) { print("PROBE el: \(l.trimmingCharacters(in: .whitespaces))") }
     }
 
-    /// Real keyboard captures for the website and store: typing with suggestions, the number row, emoji, GIFs, Writing Tools,
-    /// Settings and themes. Names are prefixed "cap-" so they can be collected in one go.
+    /// Real keyboard captures for the website and store. Controls are found by accessibility label and keys from the toolbar's
+    /// measured position, so this runs on any iPhone size. Names are prefixed "cap-" so they can be collected in one go.
     func testMarketingCaptures() throws {
         let (app, field) = openKeyboard()
-        let top: CGFloat = 531, barH: CGFloat = 44, rowH: CGFloat = 54
+        let barH: CGFloat = 44, rowH: CGFloat = 54
+        let undo = app.buttons["undo"].firstMatch
+        if !undo.waitForExistence(timeout: 8) { shot("cap-00-no-keyboard"); print("PROBE buttons: \(app.buttons.allElementsBoundByIndex.map { $0.label }.prefix(40))") }
+        XCTAssertTrue(undo.waitForExistence(timeout: 8), "KeyStone keyboard is not showing")
+        let top = undo.frame.midY - barH / 2, width = app.frame.width
+        print("PROBE geometry: top=\(top) width=\(width) screen=\(app.frame.height)")
         func pt(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
         func key(_ c: Character) -> CGPoint? {
             let rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]; let offs: [CGFloat] = [0, 0.5, 1.5]
             for (r, row) in rows.enumerated() { if let i = row.firstIndex(of: c) {
                 let col = CGFloat(row.distance(from: row.startIndex, to: i))
-                return CGPoint(x: 402 * (offs[r] + col + 0.5) / 10, y: top + barH + rowH * CGFloat(r) + rowH / 2)
+                return CGPoint(x: width * (offs[r] + col + 0.5) / 10, y: top + barH + rowH * CGFloat(r) + rowH / 2)
             } }
             return nil
         }
         func type(_ s: String) {
             for c in s {
-                if c == " " { pt(201, top + barH + rowH * 3 + rowH / 2).tap() }
+                if c == " " { pt(width / 2, top + barH + rowH * 3 + rowH / 2).tap() }
                 else if let k = key(c) { pt(k.x, k.y).tap() }
-                usleep(120_000)
+                usleep(150_000)
             }
         }
-        func tool(_ label: String) { let b = app.buttons[label].firstMatch; if b.waitForExistence(timeout: 4) { b.tap() } else { print("PROBE missing \(label)") } }
-        func close() { pt(356, top + 18).tap(); sleep(1) }
-        shot("cap-0-start")
-        type("the quick brown fo")
-        sleep(1); shot("cap-1-typing-suggestions")
-        type("x jumped ov")
-        sleep(1); shot("cap-1b-typing")
+        @discardableResult func press(_ label: String, wait: TimeInterval = 4) -> Bool {
+            let b = app.buttons[label].firstMatch
+            if b.waitForExistence(timeout: wait) { b.tap(); return true }
+            print("PROBE missing \(label)"); return false
+        }
+        func close() { for l in ["panelDone", "searchCancel", "emojiABC"] where app.buttons[l].firstMatch.exists { app.buttons[l].firstMatch.tap(); sleep(1); return } ; print("PROBE nothing to close") }
+        shot("cap-01-keyboard")
+        type("on my way be there so")
+        sleep(1); shot("cap-02-suggestions")
+        type("on ")
+        sleep(1)
         // Number row: the handle cycles hidden -> digits in the bar -> digit row.
-        tool("numberRowToggle"); sleep(1); shot("cap-2-numberrow-digits")
-        tool("numberRowToggle"); sleep(1); shot("cap-2b-numberrow-full")
-        tool("numberRowToggle"); sleep(1)
-        // Emoji panel.
-        pt(72, 766).tap(); sleep(2); shot("cap-3-emoji")
-        pt(30, 770).tap(); sleep(1)
-        // Writing Tools.
-        tool("ai"); sleep(2); shot("cap-4-writing-tools"); close()
-        // GIF search (consent first, then results).
-        tool("gif"); sleep(2); shot("cap-5-gif-consent")
-        let allow = app.buttons["Allow"].firstMatch
-        if allow.waitForExistence(timeout: 3) { allow.tap(); sleep(6); shot("cap-5b-gif-trending") }
-        close()
-        // Settings and themes.
-        tool("settings"); sleep(2); shot("cap-6-settings")
-        pt(201, top + 150).press(forDuration: 0.3, thenDragTo: pt(201, top + 20)); sleep(1); shot("cap-6b-settings-scrolled")
-        pt(201, top + 150).press(forDuration: 0.3, thenDragTo: pt(201, top + 40)); sleep(1); shot("cap-6c-settings-more")
+        press("numberRowToggle"); sleep(1); shot("cap-03-numberrow-bar")
+        press("numberRowToggle"); sleep(1); shot("cap-04-numberrow-row")
+        press("numberRowToggle"); sleep(1)
+        pt(width * 0.175, top + barH + rowH * 3 + rowH / 2).tap(); sleep(2)
+        if app.buttons["emojiABC"].firstMatch.exists { shot("cap-05-emoji"); close() } else { print("PROBE emoji panel did not open") }
+        if press("ai") { sleep(3); shot("cap-06-writing-tools"); close() }
+        if press("developer") { sleep(2); shot("cap-07-developer-symbols"); close() }
+        if press("clipboard") { sleep(2); shot("cap-08-clipboard"); close() }
+        if press("gif") {
+            sleep(2); shot("cap-09-gif-consent")
+            let allow = app.buttons["Allow"].firstMatch
+            if allow.waitForExistence(timeout: 3) { allow.tap() }
+            sleep(8); shot("cap-10-gif"); close()
+        }
+        if press("settings") {
+            sleep(2); shot("cap-11-settings")
+            for id in ["midnight", "ocean", "system"] {
+                let card = app.buttons["theme-\(id)"].firstMatch
+                var n = 0
+                let anyCard = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'theme-'")).firstMatch
+                let rowY = anyCard.exists ? anyCard.frame.midY : top + 110
+                while !(card.exists && card.isHittable && card.frame.maxX < width - 8 && card.frame.minX > 8) && n < 8 {
+                    if id == "system" { pt(width * 0.3, rowY).press(forDuration: 0.2, thenDragTo: pt(width * 0.9, rowY)) } else { pt(width * 0.7, rowY).press(forDuration: 0.2, thenDragTo: pt(width * 0.4, rowY)) }
+                    usleep(600_000); n += 1
+                }
+                guard card.exists, card.isHittable else { print("PROBE missing theme \(id)"); continue }
+                card.tap(); sleep(1)
+                if id == "midnight" { shot("cap-12-themes") }
+                if id == "system" { break }
+                close(); sleep(1); shot("cap-13-theme-\(id)")
+                press("settings"); sleep(1)
+            }
+            close()
+        }
         print("PROBE field: \(field.value as? String ?? "nil")")
     }
 }
