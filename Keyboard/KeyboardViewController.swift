@@ -171,6 +171,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         super.viewWillAppear(animated)
         SharedFlags.setAsync(SharedFlags.fullAccessKey, hasFullAccess)
         Diag.resumeWatchdog()
+        Diag.log("settings: haptics \(settings.haptics ? "ON" : "off") · key click \(settings.keyClick ? "ON" : "off") · full access \(hasFullAccess)")
         DispatchQueue.main.async { [weak self] in self?.refreshAppearance() }     // the container exists by now
         let before = ProStore.cachedPro; ProStore.reloadTestOverride(); if before != ProStore.cachedPro { settingsChanged() }
         tailValid = false; refreshAppearance(); refreshReturnKey(); refreshState()
