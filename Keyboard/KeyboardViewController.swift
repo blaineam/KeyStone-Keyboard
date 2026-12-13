@@ -123,6 +123,16 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         rebuildKeys(animated: false)
     }
     private let topEdge = TopEdgeView()
+    private let themeBack = UIView()
+    private let themeFade = CAGradientLayer()
+    private func layoutThemeFade() {
+        let h = max(view.bounds.height, 1)
+        themeFade.frame = themeBack.bounds
+        themeFade.colors = [UIColor.clear.cgColor, UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+        themeFade.locations = [0, NSNumber(value: Double(16 / h)), NSNumber(value: Double(1 - 12 / h)), 1]
+        themeBack.layer.mask = themeFade
+    }
+    override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); CATransaction.begin(); CATransaction.setDisableActions(true); layoutThemeFade(); CATransaction.commit() }
     private let extTop = UIView(), extBottom = UIView()
     /// Another app (or this field) copied something. With auto-save on we read it now; otherwise just flag it.
     private func pasteboardChanged() {
@@ -362,8 +372,16 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         let touchable = UIColor(white: 0.5, alpha: 0.02)
         // The colour goes on the toolbar and key area, never the root view: a background on the root view switches off the system's
         // keyboard material inside it, which left the keyboard darker than the strips iOS draws above and below.
-        view.backgroundColor = theme.background
-        grid.backgroundColor = theme.background == nil ? touchable : nil; bar.backgroundColor = theme.background == nil ? touchable : nil
+        // A coloured theme is painted by a backdrop view that fades out at the top and bottom edges, so it blends into the strips
+        // iOS draws above and below the keyboard (which an extension cannot colour) instead of meeting them at a hard line.
+        view.backgroundColor = nil
+        if themeBack.superview == nil {
+            themeBack.isUserInteractionEnabled = false; themeBack.frame = view.bounds; themeBack.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.insertSubview(themeBack, at: 0)
+        }
+        themeBack.backgroundColor = theme.background; themeBack.isHidden = theme.background == nil
+        layoutThemeFade()
+        grid.backgroundColor = touchable; bar.backgroundColor = touchable
         extTop.backgroundColor = nil; extBottom.backgroundColor = nil
         // The system container behind the keyboard (top corners, bottom strip) is coloured too, so the theme reaches the frame.
         var host = view.superview; var depth = 0
