@@ -9,7 +9,7 @@ final class ThemeEditor: UIView {
     private let preview: ThemePreview
     private let roles = UISegmentedControl(items: ["Background", "Keys", "Text", "Accent"])
     private let mode = UISegmentedControl(items: ["Light", "Dark"])
-    private let hue = UISlider(), sat = UISlider(), bri = UISlider()
+    private let hue = ScaleSlider(), sat = ScaleSlider(), bri = ScaleSlider()
 
     init(start: CustomTheme) {
         draft = start
@@ -21,11 +21,11 @@ final class ThemeEditor: UIView {
         roles.selectedSegmentIndex = 0; mode.selectedSegmentIndex = start.dark ? 1 : 0
         roles.addAction(UIAction { [weak self] _ in self?.loadSliders() }, for: .valueChanged)
         mode.addAction(UIAction { [weak self] _ in guard let self else { return }; self.draft.dark = self.mode.selectedSegmentIndex == 1; self.refresh() }, for: .valueChanged)
-        let sliders = [(hue, "Hue"), (sat, "Colour"), (bri, "Light")].map { (s, name) -> UIStackView in
+        let sliders = [(hue, "Hue"), (sat, "Vividness"), (bri, "Brightness")].map { (s, name) -> UIStackView in
             s.minimumValue = 0; s.maximumValue = 1
             s.addAction(UIAction { [weak self] _ in self?.sliderMoved() }, for: .valueChanged)
             let l = UILabel(); l.text = name; l.font = .systemFont(ofSize: 13); l.textColor = .secondaryLabel
-            l.widthAnchor.constraint(equalToConstant: 46).isActive = true
+            l.widthAnchor.constraint(equalToConstant: 74).isActive = true
             let r = UIStackView(arrangedSubviews: [l, s]); r.axis = .horizontal; r.spacing = 8; return r
         }
         preview.heightAnchor.constraint(equalToConstant: 84).isActive = true
@@ -58,8 +58,7 @@ final class ThemeEditor: UIView {
         refresh(); tint()
     }
     private func tint() {
-        let c = CustomTheme.color(draft[keyPath: role])
-        for s in [hue, sat, bri] { s.minimumTrackTintColor = c; s.thumbTintColor = c }
+        ScaleSlider.update(hue: hue, saturation: sat, brightness: bri)
     }
     private func refresh() { preview.theme = draft.keyTheme }
 }

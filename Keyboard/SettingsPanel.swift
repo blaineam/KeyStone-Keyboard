@@ -41,20 +41,19 @@ final class SettingsPanel: UIView {
     private func accentSliders() -> UIView {
         var h: CGFloat = 0, sa: CGFloat = 0, br: CGFloat = 0, al: CGFloat = 0
         CustomTheme.color(s.accentHex ?? 0x0A84FF).getHue(&h, saturation: &sa, brightness: &br, alpha: &al)
-        let sliders = [("Hue", h), ("Colour", sa), ("Light", br)].map { (name, v) -> (UISlider, UIStackView) in
-            let sl = UISlider(); sl.value = Float(v)
-            let l = UILabel(); l.text = name; l.font = .systemFont(ofSize: 13); l.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        let sliders = [("Hue", h), ("Vividness", sa), ("Brightness", br)].map { (name, v) -> (ScaleSlider, UIStackView) in
+            let sl = ScaleSlider(); sl.value = Float(v)
+            let l = UILabel(); l.text = name; l.font = .systemFont(ofSize: 13); l.widthAnchor.constraint(equalToConstant: 74).isActive = true
             let row = UIStackView(arrangedSubviews: [l, sl]); row.spacing = 8; return (sl, row)
         }
         let (hs, ss, bs) = (sliders[0].0, sliders[1].0, sliders[2].0)
         let apply = { [weak self] in
             let c = UIColor(hue: CGFloat(hs.value), saturation: CGFloat(ss.value), brightness: CGFloat(bs.value), alpha: 1)
-            for x in [hs, ss, bs] { x.minimumTrackTintColor = c; x.thumbTintColor = c }
+            ScaleSlider.update(hue: hs, saturation: ss, brightness: bs)
             self?.s.accentHex = CustomTheme.hex(c)
         }
         for x in [hs, ss, bs] { x.addAction(UIAction { _ in apply() }, for: .valueChanged) }
-        let c = CustomTheme.color(s.accentHex ?? 0x0A84FF)
-        for x in [hs, ss, bs] { x.minimumTrackTintColor = c; x.thumbTintColor = c }
+        ScaleSlider.update(hue: hs, saturation: ss, brightness: bs)
         let stack = UIStackView(arrangedSubviews: sliders.map { $0.1 }); stack.axis = .vertical; stack.spacing = 6
         return pad(stack)
     }

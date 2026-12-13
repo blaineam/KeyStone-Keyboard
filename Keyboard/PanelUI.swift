@@ -1,6 +1,37 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import UIKit
 
+/// A slider whose track shows the scale it moves along (the rainbow for hue, grey to vivid for colour, dark to light for
+/// brightness), so each slider explains itself.
+final class ScaleSlider: UISlider {
+    private let scale = CAGradientLayer()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        scale.startPoint = CGPoint(x: 0, y: 0.5); scale.endPoint = CGPoint(x: 1, y: 0.5)
+        scale.borderWidth = 0.5; scale.borderColor = UIColor.gray.withAlphaComponent(0.5).cgColor
+        layer.insertSublayer(scale, at: 0)
+        minimumTrackTintColor = .clear; maximumTrackTintColor = .clear
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        scale.frame = CGRect(x: 2, y: bounds.midY - 5, width: bounds.width - 4, height: 10); scale.cornerRadius = 5
+        CATransaction.commit()
+    }
+    /// Sets all three scales for the colour the sliders currently describe.
+    static func update(hue: ScaleSlider, saturation: ScaleSlider, brightness: ScaleSlider) {
+        let h = CGFloat(hue.value), s = CGFloat(saturation.value), b = CGFloat(brightness.value)
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        hue.scale.colors = stride(from: 0.0, through: 1.0, by: 1.0 / 12).map { UIColor(hue: CGFloat($0), saturation: 1, brightness: 1, alpha: 1).cgColor }
+        saturation.scale.colors = [UIColor(hue: h, saturation: 0, brightness: max(b, 0.35), alpha: 1).cgColor, UIColor(hue: h, saturation: 1, brightness: max(b, 0.35), alpha: 1).cgColor]
+        brightness.scale.colors = [UIColor.black.cgColor, UIColor(hue: h, saturation: s, brightness: 1, alpha: 1).cgColor]
+        CATransaction.commit()
+        let c = UIColor(hue: h, saturation: s, brightness: b, alpha: 1)
+        for x in [hue, saturation, brightness] { x.thumbTintColor = c; x.minimumTrackTintColor = .clear; x.maximumTrackTintColor = .clear }
+    }
+}
+
 /// Shared building blocks so every panel (emoji, GIF, clipboard, writing tools, settings) has the same
 /// margins, header and controls.
 enum PanelMetrics {
