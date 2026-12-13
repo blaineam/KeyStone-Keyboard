@@ -189,11 +189,20 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     }
     private var barHeight: NSLayoutConstraint!
 
+    private var rateLink: CADisplayLink?
+    private final class LinkTarget { @objc func tick(_ l: CADisplayLink) {} }
+    private let linkTarget = LinkTarget()
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        rateLink?.invalidate(); rateLink = nil
+        if settings.fullRate {
+            let l = CADisplayLink(target: linkTarget, selector: #selector(LinkTarget.tick(_:)))
+            l.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+            l.add(to: .main, forMode: .common); rateLink = l
+        }
         SharedFlags.setAsync(SharedFlags.fullAccessKey, hasFullAccess)
         Diag.resumeWatchdog()
-        Diag.log("settings: MINIMAL \(settings.minimalMode ? "ON" : "off") · haptics \(settings.haptics ? "ON" : "off") · key click \(settings.keyClick ? "ON" : "off") · full access \(hasFullAccess)")
+        Diag.log("settings: RATE \(settings.fullRate ? "FULL" : "auto") · MINIMAL \(settings.minimalMode ? "ON" : "off") · haptics \(settings.haptics ? "ON" : "off") · key click \(settings.keyClick ? "ON" : "off") · full access \(hasFullAccess)")
         DispatchQueue.main.async { [weak self] in self?.refreshAppearance() }     // the container exists by now
         let before = ProStore.cachedPro; ProStore.reloadTestOverride(); if before != ProStore.cachedPro { settingsChanged() }
         tailValid = false; refreshAppearance(); refreshReturnKey(); refreshState()
@@ -201,7 +210,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         bar.setClipboardBadge(!settings.clipboardAuto && clipboard.hasUnseenChange)
     }
     override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated); saveLearning(); saveScore()
+        super.viewDidDisappear(animated); saveLearning(); saveScore(); rateLink?.invalidate(); rateLink = nil
     }
     // The host reports every edit we make back to us. Ignore those echoes; only react when something else changed the text.
     private var idleOfLocalEdits: Bool { Date().timeIntervalSince(lastLocalEdit) > 0.6 }
