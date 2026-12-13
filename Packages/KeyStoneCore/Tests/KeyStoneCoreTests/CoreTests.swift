@@ -249,3 +249,146 @@ private func realEmoji() throws -> EmojiIndex {
         #expect(e.suggest(for: "iphone", emojiSwaps: false).autocorrect == nil)
     }
 }
+
+@Suite struct LearningTests {
+    static let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../Keyboard/Resources")
+    static let next = NextWords(data: try! Data(contentsOf: dir.appendingPathComponent("next.en.txt")))
+    func engine() -> SuggestionEngine {
+        let base = ShippedAutocorrectTests.engine
+        return SuggestionEngine(lexicon: base.lexicon, proper: base.proper, nextWords: Self.next)
+    }
+    func words(_ r: SuggestionResult) -> [String] { r.slots.map(\.text) }
+
+    @Test func nextWordTableLookups() {
+        #expect(Self.next.next(after: "thank").first == "you")
+        #expect(Self.next.next(after: "want").first == "to")
+        #expect(Self.next.next(after: "Don't").contains("know"))
+        #expect(Self.next.next(after: "a").isEmpty == false)             // first line of the file
+        #expect(Self.next.next(after: "zzzzqq").isEmpty)
+        #expect(Self.next.next(after: "").isEmpty)
+        #expect(Self.next.next(after: "tha").isEmpty)                    // a prefix of another line's word is not a match
+        let small = NextWords(text: "a\tb c\nab\td\nb\te\n")
+        #expect(small.next(after: "a") == ["b", "c"]); #expect(small.next(after: "ab") == ["d"]); #expect(small.next(after: "b") == ["e"])
+        #expect(small.next(after: "aa").isEmpty); #expect(small.next(after: "c").isEmpty); #expect(NextWords().next(after: "a").isEmpty)
+    }
+    @Test func everyTableLineIsReachable() throws {
+        let text = try String(contentsOf: Self.dir.appendingPathComponent("next.en.txt"), encoding: .utf8)
+        var n = 0
+        for line in text.split(separator: "\n") {
+            let parts = line.split(separator: "\t")
+            #expect(Self.next.next(after: String(parts[0])) == parts[1].split(separator: " ").map(String.init), "\(parts[0])")
+            n += 1
+        }
+        #expect(n > 10_000)
+    }
+    @Test func readsTheSentenceContext() {
+        #expect(SuggestionEngine.context(before: "see you ").previous == "you")
+        #expect(SuggestionEngine.context(before: "I don’t ").previous == "don't")
+        #expect(SuggestionEngine.context(before: "").sentenceStart)
+        #expect(SuggestionEngine.context(before: "Done. ").sentenceStart)
+        #expect(SuggestionEngine.context(before: "Done. ").previous == nil)
+        #expect(SuggestionEngine.context(before: "one, ").previous == nil)
+        #expect(SuggestionEngine.context(before: "one, ").sentenceStart == false)
+    }
+    @Test func predictsTheNextWord() {
+        let e = engine()
+        #expect(e.predictions(before: "thank ").first == "you")
+        #expect(e.predictions(before: "I want ").first == "to")
+        e.observe(word: "i", before: "zebra ", byHand: false); e.observe(word: "i", before: "zebra ", byHand: false)
+        #expect(e.predictions(before: "zebra ").first == "I")              // proper forms apply
+        #expect(e.predictions(before: "").isEmpty)
+        #expect(e.predictions(before: "Done. ").isEmpty)
+        #expect(e.predictions(before: "thank ").count == 3)
+    }
+    @Test func learnsTheUsersNextWords() {
+        let e = engine()
+        e.observe(word: "Soren", before: "ask ", byHand: true)
+        #expect(e.predictions(before: "ask ").contains("Soren") == false)      // once is not a habit
+        e.observe(word: "Soren", before: "please ask ", byHand: true)
+        #expect(e.predictions(before: "ask ").first == "Soren")
+    }
+    @Test func learnsCapitalisation() {
+        let e = engine()
+        #expect(e.suggest(for: "soren", emojiSwaps: false).autocorrect != "Soren")
+        e.observe(word: "Soren", before: "", byHand: true)                    // start of a sentence: no evidence
+        e.observe(word: "Soren", before: "Hi. ", byHand: true)
+        #expect(e.user.preferredForm(for: "soren", strict: false) == nil)
+        e.observe(word: "Soren", before: "ask ", byHand: true)
+        e.observe(word: "Soren", before: "with ", byHand: true)
+        #expect(e.suggest(for: "soren", emojiSwaps: false).autocorrect == "Soren")
+        #expect(words(e.suggest(for: "sor", emojiSwaps: false)).contains("Soren"))
+        #expect(e.suggest(for: "Soren", emojiSwaps: false).autocorrect == nil)
+        // An internal capital counts wherever it is typed.
+        e.observe(word: "ZorbLax", before: "", byHand: true); e.observe(word: "ZorbLax", before: "", byHand: true)
+        #expect(e.suggest(for: "zorblax", emojiSwaps: false).autocorrect == "ZorbLax")
+        // Undoing the capital stops it.
+        e.user.reject(typed: "soren", replacement: "Soren")
+        #expect(e.suggest(for: "soren", emojiSwaps: false).autocorrect == nil)
+    }
+    @Test func ordinaryWordsNeedMoreEvidenceAndSentenceStartsDoNotCount() {
+        let e = engine()
+        for _ in 0..<10 { e.observe(word: "Hello", before: "Done. ", byHand: true) }
+        #expect(e.suggest(for: "hello", emojiSwaps: false).autocorrect == nil)
+        e.observe(word: "Hello", before: "say ", byHand: true); e.observe(word: "Hello", before: "say ", byHand: true)
+        #expect(e.suggest(for: "hello", emojiSwaps: false).autocorrect == nil)           // two is enough only for new words
+        e.observe(word: "hello", before: "say ", byHand: true)
+        e.observe(word: "Hello", before: "say ", byHand: true)
+        #expect(e.suggest(for: "hello", emojiSwaps: false).autocorrect == nil)           // typed lowercase too: not consistent
+        // Words the keyboard wrote itself are not evidence.
+        for _ in 0..<5 { e.observe(word: "World", before: "the ", byHand: false) }
+        #expect(e.suggest(for: "world", emojiSwaps: false).autocorrect == nil)
+    }
+    @Test func favouriteWordsRankHigher() {
+        let e = engine()
+        let before = words(e.suggest(for: "cons", emojiSwaps: false))
+        #expect(before.contains("constellation") == false)
+        for _ in 0..<3 { e.observe(word: "constellation", before: "the ", byHand: true) }
+        #expect(words(e.suggest(for: "cons", emojiSwaps: false))[1] == "constellation")
+        // And corrections lean towards them.
+        let c = engine()
+        let plain = c.correction(for: "cosntellation")
+        #expect(plain == "constellation")
+        let d = engine()
+        let was = d.correction(for: "frmo")
+        for _ in 0..<40 { d.observe(word: "frog", before: "the ", byHand: true) }
+        #expect(was == "from"); #expect(d.correction(for: "frmo") == "from")              // habit never beats a clear transposition
+    }
+    @Test func learnedWordsBecomeCorrectionTargets() {
+        let e = engine()
+        #expect(e.correction(for: "zorblaxx") == nil)
+        e.observe(word: "zorblax", before: "the ", byHand: true); e.observe(word: "zorblax", before: "the ", byHand: true)
+        #expect(e.correction(for: "zorblaxx") == "zorblax")
+        #expect(e.correction(for: "zroblax") == "zorblax")
+    }
+    @Test func rememberedCorrections() {
+        let e = engine()
+        #expect(e.suggest(for: "wrk", emojiSwaps: false).autocorrect != "wreck")
+        e.user.accept(typed: "wrk", replacement: "wreck")
+        #expect(e.suggest(for: "wrk", emojiSwaps: false).autocorrect != "wreck")          // once is not a habit
+        e.user.accept(typed: "wrk", replacement: "wreck")
+        #expect(e.suggest(for: "wrk", emojiSwaps: false).autocorrect == "wreck")
+        #expect(e.suggest(for: "Wrk", emojiSwaps: false).autocorrect == "Wreck")
+        e.user.reject(typed: "wrk", replacement: "wreck")
+        #expect(e.suggest(for: "wrk", emojiSwaps: false).autocorrect == nil)              // undone: the typed word is now the user's
+    }
+    @Test func contextSteersCompletions() {
+        let e = engine()
+        let alone = words(e.suggest(for: "y", emojiSwaps: false))
+        let after = words(e.suggest(for: "y", emojiSwaps: false, after: "thank"))
+        #expect(after[1] == "you"); #expect(alone.count == 3)
+    }
+    @Test func olderLearningFilesStillLoad() throws {
+        let old = #"{"counts":{"soren":3},"rejected":["teh->the"]}"#
+        let u = try JSONDecoder().decode(UserLexicon.self, from: Data(old.utf8))
+        #expect(u.knows("soren")); #expect(u.isRejected(typed: "teh", replacement: "the")); #expect(u.pairs.isEmpty)
+        var v = u; v.notePair(previous: "ask", next: "soren"); v.accept(typed: "adn", replacement: "and"); v.noteCase(of: "Soren", sentenceStart: false)
+        #expect(try JSONDecoder().decode(UserLexicon.self, from: JSONEncoder().encode(v)) == v)
+    }
+    @Test func learningStaysBounded() {
+        var u = UserLexicon()
+        for i in 0..<13_000 { u.learn("w" + String(i, radix: 26).map { String(UnicodeScalar(UInt8(97 + Int(String($0), radix: 26)!))) }.joined()) }
+        #expect(u.counts.count <= 12_000)
+        for i in 0..<60 { u.notePair(previous: "the", next: "n" + String(repeating: "a", count: i % 20 + 1) + String(UnicodeScalar(UInt8(97 + i % 26)))) }
+        #expect((u.pairs["the"] ?? [:]).count <= 24)
+    }
+}

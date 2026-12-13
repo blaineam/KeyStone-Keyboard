@@ -5,7 +5,8 @@ A custom iPhone and iPad keyboard that feels like the stock one: swipe typing, a
 Open source under the **GNU AGPL v3 or later** so anyone can check there is nothing to hide. The App Store build is built from this repository.
 
 ## What it does with your data
-- Typing, autocorrect, swipe decoding, suggestions and the typing score are all computed on the device from bundled data. Only counts are kept for the score; text is never stored.
+- Typing, autocorrect, swipe decoding, suggestions, next-word predictions and the typing score are all computed on the device from bundled data. Only counts are kept for the score.
+- The keyboard learns from your typing: words it did not know, how you capitalise them, which words you use most, corrections you accepted or undid, and which word you tend to type after another. That is kept in one file on the device and never sent anywhere. Settings › Forget everything learned erases it. Nothing is learned in password, email, web address or number fields.
 - The keyboard asks for Full Access for haptics, GIF search and clipboard history. GIF search sends the search words you type into the GIF field, and only those, straight from the phone to Klipy.
 - No analytics, no accounts, no developer server.
 

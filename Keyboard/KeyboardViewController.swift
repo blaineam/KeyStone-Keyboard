@@ -180,7 +180,9 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
               let emojiText = try? String(contentsOf: emojiURL, encoding: .utf8) else { return nil }
         let proper = Bundle.main.url(forResource: "casing.en", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map(ProperForms.init(text:)) ?? ProperForms()
         let lex = Lexicon(tsv: lexText, extraWords: proper.words), emoji = EmojiIndex(tsv: emojiText)
-        return (SuggestionEngine(lexicon: lex, user: UserLexicon.load(from: userURL), emoji: emoji, proper: proper), SwipeDecoder(lexicon: lex), emoji)
+        // Mapped, not read: the table is searched in place.
+        let next = Bundle.main.url(forResource: "next.en", withExtension: "txt").flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }.map(NextWords.init(data:)) ?? NextWords()
+        return (SuggestionEngine(lexicon: lex, user: UserLexicon.load(from: userURL), emoji: emoji, proper: proper, nextWords: next), SwipeDecoder(lexicon: lex), emoji)
     }
     private func loadData() {
         let url = userLexiconURL
@@ -473,15 +475,24 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         let token = currentToken()
         if token.isEmpty {
             if let s = swipeAlternatives { bar.show(SuggestionResult(slots: s.alts.map { Suggestion($0, .word) })); return }
+            // After a finished word and one space: the words likely to come next.
+            let before = ctxBefore()
+            if settings.nextWord, let engine, before.hasSuffix(" "), !before.hasSuffix("  ") {
+                engineLock.lock(); let next = engine.predictions(before: before); engineLock.unlock()
+                if !next.isEmpty {
+                    pendingResult = SuggestionResult(); pendingToken = ""
+                    bar.show(SuggestionResult(slots: next.map { Suggestion($0, .word) })); return
+                }
+            }
             pendingResult = SuggestionResult(); pendingToken = ""; bar.showTools(); return
         }
         guard let engine else { bar.showTools(); return }
         // The lookup runs off the main thread so a tap is never kept waiting; only the newest result is shown.
-        let gen = suggestGen, swaps = settings.emojiSwaps
+        let gen = suggestGen, swaps = settings.emojiSwaps, prev = previousWord(before: token)
         let noCorrect = proxy.autocorrectionType == .no || !settings.autocorrect
         suggestQueue.async { [weak self] in
             guard let self else { return }
-            self.engineLock.lock(); var r = engine.suggest(for: token, emojiSwaps: swaps); self.engineLock.unlock()
+            self.engineLock.lock(); var r = engine.suggest(for: token, emojiSwaps: swaps, after: prev); self.engineLock.unlock()
             if noCorrect { r.autocorrect = nil }
             DispatchQueue.main.async { [weak self] in
                 guard let self, gen == self.suggestGen else { return }
@@ -493,6 +504,17 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     private let suggestQueue = DispatchQueue(label: "keystone.suggest", qos: .userInitiated)
     private let engineLock = NSLock()
     private var suggestGen = 0
+
+    /// The text in front of the word being typed, and the word that precedes it.
+    private func textBefore(_ token: String) -> String { String(ctxBefore().dropLast(token.count)) }
+    private func previousWord(before token: String) -> String? { SuggestionEngine.context(before: textBefore(token)).previous }
+    /// Records a word the keyboard wrote for the user (a correction, a pick from the bar, a swipe).
+    private func observe(_ word: String, before: String) {
+        guard let engine, !isPlainField else { return }
+        engineLock.lock(); engine.observe(word: word, before: before, byHand: false); engineLock.unlock()
+        learnedSinceSave += 1
+        if learnedSinceSave >= 20 { saveLearning() }
+    }
 
     private func currentToken() -> String {
         let before = ctxBefore()
@@ -600,17 +622,21 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         guard settings.autocorrect, typingAllowed, !tokenEdited, let engine else { return false }
         let token = currentToken()
         guard !token.isEmpty, !token.hasPrefix(":") else { return false }
-        let corrected = pendingToken == token ? pendingResult.autocorrect : { engineLock.lock(); defer { engineLock.unlock() }; return engine.suggest(for: token, emojiSwaps: false).autocorrect }()
+        let corrected = pendingToken == token ? pendingResult.autocorrect : { engineLock.lock(); defer { engineLock.unlock() }; return engine.suggest(for: token, emojiSwaps: false, after: previousWord(before: token)).autocorrect }()
         guard let corrected else { return false }
         Diag.log("autocorrect \(token.count)ch -> \(corrected.count)ch")
+        let before = textBefore(token)
         replaceBeforeCursor(token, with: corrected + terminator)
+        engineLock.lock(); engine.user.accept(typed: token, replacement: corrected); engineLock.unlock()
+        observe(corrected, before: before)
         lastAutocorrect = (token, corrected, terminator)
         return true
     }
     private func learnCurrentToken() {
         let token = currentToken()
-        guard let engine, !isPlainField, token.count >= 2, !token.hasPrefix(":"), !engine.isKnown(token) else { return }
-        engineLock.lock(); engine.user.learn(token); engineLock.unlock(); learnedSinceSave += 1
+        guard let engine, !isPlainField, !token.isEmpty, !token.hasPrefix(":") else { return }
+        let before = textBefore(token)
+        engineLock.lock(); engine.observe(word: token, before: before, byHand: true); engineLock.unlock(); learnedSinceSave += 1
         if learnedSinceSave >= 20 { saveLearning() }
     }
 
@@ -687,7 +713,10 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
             pendingResult.autocorrect = nil
             insert(" ")
         case .word, .correction:
+            let before = textBefore(token)
             replaceBeforeCursor(token, with: s.text + " "); lastAutocorrect = nil
+            if s.kind == .correction { engineLock.lock(); engine?.user.accept(typed: token, replacement: s.text); engineLock.unlock() }
+            observe(s.text, before: before)
         case .emoji:
             replaceBeforeCursor(token, with: s.text + " "); lastAutocorrect = nil; remember(emoji: s.text)
         case .shortcode:
@@ -709,7 +738,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         let before = ctxBefore()
         if let la = lastAutocorrect, before.hasSuffix(la.corrected + la.terminator) {      // undo an autocorrection
             replaceBeforeCursor(la.corrected + la.terminator, with: la.typed + la.terminator)
-            engine?.user.reject(typed: la.typed, replacement: la.corrected)
+            engineLock.lock(); engine?.user.reject(typed: la.typed, replacement: la.corrected); engineLock.unlock()
             tokenEdited = true; lastAutocorrect = nil; return
         }
         lastAutocorrect = nil
@@ -795,6 +824,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         let lead = (before.last.map { !$0.isWhitespace && !"([{“\"'".contains($0) } ?? false) ? " " : ""
         lastAutocorrect = nil
         insert(lead + word + " ")
+        observe(word, before: before + lead)
         swipeAlternatives = (word, results.dropFirst().prefix(3).map { styled($0.word) })
         if shift == .once { shift = .off; autoShifted = false; applyShiftToKeys() }
         updateAutoShift(); updateSuggestions()

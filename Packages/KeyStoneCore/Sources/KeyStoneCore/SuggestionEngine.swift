@@ -22,15 +22,59 @@ public final class SuggestionEngine: @unchecked Sendable {
     public let emoji: EmojiIndex?
     /// Proper capitalisation, contractions and the user's text replacements.
     public var proper: ProperForms
+    /// Which words usually follow a word, for predictions after a space.
+    public let nextWords: NextWords
 
-    public init(lexicon: Lexicon, user: UserLexicon = UserLexicon(), emoji: EmojiIndex? = nil, proper: ProperForms = ProperForms()) {
-        self.lexicon = lexicon; self.user = user; self.emoji = emoji; self.proper = proper
+    public init(lexicon: Lexicon, user: UserLexicon = UserLexicon(), emoji: EmojiIndex? = nil, proper: ProperForms = ProperForms(),
+                nextWords: NextWords = NextWords()) {
+        self.lexicon = lexicon; self.user = user; self.emoji = emoji; self.proper = proper; self.nextWords = nextWords
+    }
+
+    /// The capitalised form of a word: from the shipped table, or the way the user keeps writing it.
+    func form(for lower: String) -> String? {
+        if let p = proper[lower], ProperForms.key(for: p) == lower { return p }
+        return user.preferredForm(for: lower, strict: lexicon.contains(lower))
+    }
+
+    // MARK: Learning and prediction
+
+    /// The word before the one being typed, and whether a new sentence starts here. `text` is everything before the current word.
+    public static func context(before text: String) -> (previous: String?, sentenceStart: Bool) {
+        var t = Substring(text)
+        while t.last == " " { t.removeLast() }
+        guard let last = t.last else { return (nil, true) }
+        if ".!?\n".contains(last) { return (nil, true) }
+        var word: [Character] = []
+        for ch in t.reversed() {
+            if ch.isLetter || ch == "'" { word.append(ch) } else if ch == "’" { word.append("'") } else { break }
+        }
+        return (word.isEmpty ? nil : String(word.reversed()).lowercased(), false)
+    }
+
+    /// Call when a word is finished. `byHand` is true when the user typed every letter (so its capitals are their choice).
+    public func observe(word: String, before: String, byHand: Bool) {
+        let w = word.replacingOccurrences(of: "’", with: "'")
+        let ctx = Self.context(before: before)
+        user.learn(w)
+        if byHand { user.noteCase(of: w, sentenceStart: ctx.sentenceStart) }
+        if let p = ctx.previous { user.notePair(previous: p, next: w) }
+    }
+
+    /// Likely next words after a finished word: the user's own habits first, then general English.
+    public func predictions(before: String, capitalise: Bool = false, limit: Int = 3) -> [String] {
+        guard let prev = Self.context(before: before).previous else { return [] }
+        var seen = Set<String>(), out: [String] = []
+        for w in user.next(after: prev) + nextWords.next(after: prev) where seen.insert(w).inserted {
+            out.append(display(w, like: capitalise ? "Aa" : "a"))
+            if out.count == limit { break }
+        }
+        return out
     }
 
     /// How a dictionary word should be written given what was typed: its proper form when it has one ("iPhone", "Monday"),
     /// otherwise the word in the typed word's case.
     public func display(_ word: String, like typed: String) -> String {
-        if let p = proper[word], ProperForms.key(for: p) == word.lowercased() { return Self.applyCase(p, like: typed) }
+        if let p = form(for: word.lowercased()) { return Self.applyCase(p, like: typed) }
         return Self.matchCase(word, like: typed)
     }
 
@@ -38,7 +82,7 @@ public final class SuggestionEngine: @unchecked Sendable {
     /// are left alone.
     func properReplacement(for token: String) -> String? {
         let lower = token.lowercased()
-        guard let p = proper[lower] else { return nil }
+        guard let p = proper[lower] ?? user.preferredForm(for: lower, strict: lexicon.contains(lower)) else { return nil }
         if token.count > 1, token == token.uppercased(), token != lower { return nil }
         let out = Self.applyCase(p, like: token)
         return out == token || user.isRejected(typed: lower, replacement: p) ? nil : out
@@ -66,7 +110,8 @@ public final class SuggestionEngine: @unchecked Sendable {
 
     public func isKnown(_ word: String) -> Bool { lexicon.contains(word) || user.knows(word) }
 
-    public func suggest(for token: String, emojiSwaps: Bool = true) -> SuggestionResult {
+    /// `previous` is the word before the one being typed; words that usually follow it rank higher.
+    public func suggest(for token: String, emojiSwaps: Bool = true, after previous: String? = nil) -> SuggestionResult {
         guard !token.isEmpty else { return SuggestionResult() }
         if token.hasPrefix(":"), token.count >= 3, let emoji {
             let hits = emoji.search(prefix: token, limit: 3).map { Suggestion($0.emoji, .shortcode) }
@@ -74,12 +119,17 @@ public final class SuggestionEngine: @unchecked Sendable {
         }
         let lower = token.lowercased()
         let known = isKnown(lower)
-        var comps = lexicon.completions(prefix: lower, limit: 5)
-        for (w, c) in user.counts where c >= 2 && w.hasPrefix(lower) && w != lower {
-            comps.append(LexiconEntry(word: w, frequency: 1e8 * Double(c)))
+        let follows = previous.map { user.next(after: $0) + nextWords.next(after: $0) } ?? []
+        var weight: [String: Double] = [:]
+        for e in lexicon.completions(prefix: lower, limit: 5) { weight[e.word] = e.frequency }
+        // Words the user types often outrank equally common words they never use.
+        for (w, c) in user.counts where w.hasPrefix(lower) && w != lower {
+            if let f = lexicon.frequency(of: w) { weight[w] = Self.boosted(f, uses: c) } else if c >= 2 { weight[w] = Self.boosted(0, uses: c) }
         }
-        comps.sort { $0.frequency > $1.frequency }
-        var seen = Set<String>(); comps = comps.filter { seen.insert($0.word).inserted }
+        for w in follows where w.hasPrefix(lower) && w != lower {
+            weight[w] = (weight[w] ?? Self.boosted(lexicon.frequency(of: w) ?? 1, uses: user.count(w))) * 30
+        }
+        let comps = weight.map { LexiconEntry(word: $0.key, frequency: $0.value) }.sorted { ($0.frequency, $1.word) > ($1.frequency, $0.word) }
 
         var slots: [Suggestion] = []
         var auto: String?
@@ -87,7 +137,13 @@ public final class SuggestionEngine: @unchecked Sendable {
             auto = fixed
             slots = [Suggestion(token, .typed), Suggestion(fixed, .correction)]
             if let n = comps.first(where: { display($0.word, like: token) != fixed }) { slots.append(Suggestion(display(n.word, like: token), .word)) }
-        } else if !known, token.count >= 3, let (c, cost) = correctionWithCost(for: lower), !user.isRejected(typed: lower, replacement: c) {
+        } else if !known, let habit = user.habit(for: lower), !user.isRejected(typed: lower, replacement: habit) {
+            // A slip the user has already let the keyboard fix twice is fixed without second-guessing.
+            let cased = display(habit, like: token)
+            auto = cased
+            slots = [Suggestion(token, .typed), Suggestion(cased, .correction)]
+            if let n = comps.first(where: { $0.word != habit }) { slots.append(Suggestion(display(n.word, like: token), .word)) }
+        } else if !known, token.count >= 3, let (c, cost) = correctionWithCost(for: lower, follows: Set(follows)), !user.isRejected(typed: lower, replacement: c) {
             let cased = display(c, like: token)
             if cost <= (token.count >= 7 ? 1.6 : 1.25) { auto = cased }      // long words can absorb two slips
             slots = [Suggestion(token, .typed), Suggestion(cased, .correction)]
@@ -102,6 +158,11 @@ public final class SuggestionEngine: @unchecked Sendable {
         return SuggestionResult(slots: slots, autocorrect: auto)
     }
 
+    /// A word's frequency raised by how often the user has typed it.
+    static func boosted(_ frequency: Double, uses: Int) -> Double {
+        frequency * Double(1 + uses) + (uses >= 2 ? 1e8 * Double(uses) : 0)
+    }
+
     static func matchCase(_ word: String, like typed: String) -> String {
         if typed.count > 1, typed == typed.uppercased(), typed != typed.lowercased() { return word.uppercased() }
         if let f = typed.first, f.isUppercase { return word.prefix(1).uppercased() + word.dropFirst() }
@@ -114,7 +175,7 @@ public final class SuggestionEngine: @unchecked Sendable {
     /// keyboard-adjacent mistakes. nil when nothing is close enough.
     public func correction(for typed: String) -> String? { correctionWithCost(for: typed)?.word }
 
-    public func correctionWithCost(for typed: String) -> (word: String, cost: Double)? {
+    public func correctionWithCost(for typed: String, follows: Set<String> = []) -> (word: String, cost: Double)? {
         let t = Array(typed.utf8)
         guard t.allSatisfy({ ($0 >= 97 && $0 <= 122) || $0 == 39 }), t.count >= 3, let first = t.first(where: { $0 != 39 }) else { return nil }
         var firsts: [UInt8] = [first]
@@ -131,12 +192,26 @@ public final class SuggestionEngine: @unchecked Sendable {
                 if abs(w.count - t.count) > 2 || e.word == typed { continue }
                 if f == swapped, !(w.count >= 2 && w[1] == first) { continue }      // only real first-two-letter swaps
                 guard let cost = Self.editCost(t, w, limit: 1.75, scratch: &scratch) else { continue }
-                var score = cost * 2.2 - log(e.frequency) * 0.15
+                var score = cost * 2.2 - log(Self.boosted(e.frequency, uses: user.counts[e.word] ?? 0)) * 0.15
                 if w.last == t.last { score -= 0.35 }
                 if w.count == t.count + 1, Self.isSubsequence(t, w) { score -= 0.8 }        // exactly one letter missing: a dropped key press
                 if f != first, f != swapped { score += 0.5 }
+                if follows.contains(e.word) { score -= 0.4 }                                // it usually follows the previous word
                 if best == nil || score < best!.score { best = (e.word, score, cost) }
             }
+        }
+        // Words the user taught the keyboard are candidates too.
+        for (word, uses) in user.counts where uses >= 2 && word != typed {
+            let w = Array(word.utf8)
+            guard let wf = w.first, firsts.contains(wf), abs(w.count - t.count) <= 2, w.allSatisfy({ ($0 >= 97 && $0 <= 122) || $0 == 39 }) else { continue }
+            if wf == swapped, !(w.count >= 2 && w[1] == first) { continue }
+            guard let cost = Self.editCost(t, w, limit: 1.75, scratch: &scratch), !lexicon.contains(word) else { continue }
+            var score = cost * 2.2 - log(Self.boosted(0, uses: uses)) * 0.15
+            if w.last == t.last { score -= 0.35 }
+            if w.count == t.count + 1, Self.isSubsequence(t, w) { score -= 0.8 }
+            if wf != first, wf != swapped { score += 0.5 }
+            if follows.contains(word) { score -= 0.4 }
+            if best == nil || score < best!.score { best = (word, score, cost) }
         }
         // A dropped FIRST letter can't be found by the first-letter scan above, so try each letter in front of what was typed.
         if t.allSatisfy({ $0 != 39 }) {

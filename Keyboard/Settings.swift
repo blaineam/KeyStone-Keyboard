@@ -13,7 +13,7 @@ final class Settings {
     private init() {
         d.register(defaults: [
             "twoTone": true, "haptics": true, "keyClick": true, "autoCap": true, "autocorrect": true,
-            "suggestions": true, "emojiSwaps": true, "swipeTyping": true, "doubleSpacePeriod": true,
+            "suggestions": true, "nextWord": true, "emojiSwaps": true, "swipeTyping": true, "doubleSpacePeriod": true,
             "numberRowMode": 0, "clipboardAuto": true, "toolAI": true, "toolGIF": true, "toolEmoji": true, "toolClipboard": true, "toolSettings": true, "toolUndoRedo": true, "emojiKey": true, "numberRowVisible": false, "developerPage": false,
         ])
     }
@@ -51,6 +51,7 @@ final class Settings {
     var autoCap: Bool { get { b("autoCap") } set { set("autoCap", newValue) } }
     var autocorrect: Bool { get { b("autocorrect") } set { set("autocorrect", newValue) } }
     var suggestions: Bool { get { b("suggestions") } set { set("suggestions", newValue) } }
+    var nextWord: Bool { get { b("nextWord") } set { set("nextWord", newValue) } }
     var emojiSwaps: Bool { get { b("emojiSwaps") } set { set("emojiSwaps", newValue) } }
     var swipeTyping: Bool { get { b("swipeTyping") } set { set("swipeTyping", newValue) } }
     var doubleSpacePeriod: Bool { get { b("doubleSpacePeriod") } set { set("doubleSpacePeriod", newValue) } }

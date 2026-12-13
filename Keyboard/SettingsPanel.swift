@@ -140,7 +140,7 @@ final class SettingsPanel: UIView {
         tn.text = "Everything here is optional. With the Settings button off, press and hold the toolbar to open Settings."
         content.addArrangedSubview(pad(tn))
         header("Typing")
-        toggle("Autocorrect", \.autocorrect); toggle("Word suggestions", \.suggestions); toggle("Emoji suggestions", \.emojiSwaps)
+        toggle("Autocorrect", \.autocorrect); toggle("Word suggestions", \.suggestions); toggle("Next-word predictions", \.nextWord); toggle("Emoji suggestions", \.emojiSwaps)
         toggle("Auto-capitalization", \.autoCap); toggle("Double-space for period", \.doubleSpacePeriod); toggle("Swipe typing", \.swipeTyping)
         header("Feel")
         toggle("Haptic feedback" + (hasFullAccess ? "" : " (needs Full Access)"), \.haptics); toggle("Key click sound", \.keyClick)
@@ -197,7 +197,7 @@ final class SettingsPanel: UIView {
                                 : "Full Access is off. Typing, swipe, autocorrect and emoji work fully on device. Turn it on in Settings › General › Keyboard › Keyboards › KeyStone for haptics and GIFs."
         content.addArrangedSubview(pad(fa))
         header("Learning")
-        let reset = UIButton(type: .system); reset.setTitle("Forget learned words", for: .normal); reset.contentHorizontalAlignment = .leading
+        let reset = UIButton(type: .system); reset.setTitle("Forget everything learned", for: .normal); reset.contentHorizontalAlignment = .leading
         reset.addAction(UIAction { [weak self] _ in self?.onResetLearning?() }, for: .touchUpInside)
         content.addArrangedSubview(pad(reset))
     }

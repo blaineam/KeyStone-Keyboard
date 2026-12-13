@@ -354,4 +354,32 @@ final class KeyboardProbeTests: XCTestCase {
         print("PROBE autocorrect: \(value)")
         XCTAssertEqual(value.trimmingCharacters(in: .whitespaces), "The iPhone don't work on Monday so I called receive YouTube")
     }
+
+    /// After a finished word and a space the bar offers the likely next word; tapping it types it and predicts again.
+    func testNextWord() throws {
+        let (app, field) = openKeyboard()
+        let barH: CGFloat = 44, rowH: CGFloat = 54
+        let undo = app.buttons["undo"].firstMatch
+        XCTAssertTrue(undo.waitForExistence(timeout: 8), "KeyStone keyboard is not showing")
+        let top = undo.frame.midY - barH / 2, width = app.frame.width
+        func pt(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y)) }
+        let rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]; let offs: [CGFloat] = [0, 0.5, 1.5]
+        for c in "thank " {
+            if c == " " { pt(width / 2, top + barH + rowH * 3 + rowH / 2).tap() }
+            else if let r = rows.firstIndex(where: { $0.contains(c) }), let i = rows[r].firstIndex(of: c) {
+                let col = CGFloat(rows[r].distance(from: rows[r].startIndex, to: i))
+                pt(width * (offs[r] + col + 0.5) / 10, top + barH + rowH * CGFloat(r) + rowH / 2).tap()
+            }
+            usleep(180_000)
+        }
+        let you = app.buttons["you"].firstMatch
+        XCTAssertTrue(you.waitForExistence(timeout: 4), "no next-word prediction after 'thank '")
+        shot("next-word")
+        you.tap(); sleep(1)
+        let value = field.value as? String ?? "nil"
+        print("PROBE next word: \(value)")
+        XCTAssertEqual(value.trimmingCharacters(in: .whitespaces), "Thank you")
+        XCTAssertTrue(app.buttons["for"].firstMatch.waitForExistence(timeout: 4) || app.buttons["can"].firstMatch.exists, "no prediction after 'you '")
+        shot("next-word-2")
+    }
 }
