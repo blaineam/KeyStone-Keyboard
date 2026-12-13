@@ -277,7 +277,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         }
         SharedFlags.setAsync(SharedFlags.fullAccessKey, hasFullAccess)
         Diag.resumeWatchdog()
-        Diag.log("settings: PLAINVIEW \(settings.plainView ? "ON" : "off") · RATE \(settings.fullRate ? "FULL" : "auto") · MINIMAL \(settings.minimalMode ? "ON" : "off") · haptics \(settings.haptics ? "ON" : "off") · key click \(settings.keyClick ? "ON" : "off") · full access \(hasFullAccess)")
+        Diag.log("settings: DIRECT \(settings.directInsert ? "ON" : "off") · PLAINVIEW \(settings.plainView ? "ON" : "off") · RATE \(settings.fullRate ? "FULL" : "auto") · MINIMAL \(settings.minimalMode ? "ON" : "off") · haptics \(settings.haptics ? "ON" : "off") · key click \(settings.keyClick ? "ON" : "off") · full access \(hasFullAccess)")
         DispatchQueue.main.async { [weak self] in self?.refreshAppearance() }     // the container exists by now
         let before = ProStore.cachedPro; ProStore.reloadTestOverride(); if before != ProStore.cachedPro { settingsChanged() }
         tailValid = false; refreshAppearance(); refreshReturnKey(); refreshState()
@@ -842,6 +842,13 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     }
 
     func gridTap(_ spec: KeySpec, text: String) {
+        if settings.directInsert, sink == nil {
+            switch spec.kind {
+            case .char: lastLocalEdit = Date(); proxy.insertText(text); return
+            case .space: lastLocalEdit = Date(); proxy.insertText(" "); return
+            default: break
+            }
+        }
         switch spec.kind {
         case .char: typeText(text)
         case .shift:
@@ -859,7 +866,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         }
     }
 
-    func gridDelete() { if let sink { sink.sinkDelete(); return }; swipeAlternatives = nil; scoreDeleted(); deleteBackwardOnce(); refreshState() }
+    func gridDelete() { if let sink { sink.sinkDelete(); return }; if settings.directInsert { lastLocalEdit = Date(); proxy.deleteBackward(); return }; swipeAlternatives = nil; scoreDeleted(); deleteBackwardOnce(); refreshState() }
     func gridDeleteWord() {
         if let sink { sink.sinkDelete(); return }
         swipeAlternatives = nil; lastAutocorrect = nil

@@ -53,6 +53,9 @@ final class Settings {
     var plainView: Bool { get { b("plainView") } set { set("plainView", newValue) } }
     /// Test switch: replaces the whole keyboard with a bare letter grid to tell whether touches are lost by the extension itself.
     var bareMode: Bool { get { b("bareMode") } set { set("bareMode", newValue) } }
+    /// Test switch: the full keyboard UI, but letters, space and delete go straight to the text field with no suggestions,
+    /// autocorrect, text reads or scoring.
+    var directInsert: Bool { get { b("directInsert") } set { set("directInsert", newValue) } }
     var twoTone: Bool { get { b("twoTone") } set { set("twoTone", newValue) } }
     var haptics: Bool { get { b("haptics") } set { set("haptics", newValue) } }
     var keyClick: Bool { get { b("keyClick") } set { set("keyClick", newValue) } }
