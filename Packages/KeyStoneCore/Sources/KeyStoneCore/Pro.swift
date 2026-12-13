@@ -44,6 +44,10 @@ public final class ProStore {
         return !FileManager.default.fileExists(atPath: url.path)
         #endif
     }()
+    /// Debug and test tools (touch diagnostics, typing log, the Pro test switch) stay hidden until switched on by tapping the
+    /// version line in the app seven times, and can never be switched on in an App Store or TestFlight build.
+    public nonisolated static var devTools: Bool { canTestOverride && SharedFlags.get("devTools") }
+    public nonisolated static func setDevTools(_ on: Bool) { if canTestOverride { SharedFlags.set("devTools", on) } }
     private nonisolated(unsafe) static var testOverrideValue: Bool?
     private nonisolated static let testKey = "testProOverride"
     public nonisolated static var testOverride: Bool? { testOverrideValue }

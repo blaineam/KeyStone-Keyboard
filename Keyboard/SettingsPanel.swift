@@ -171,15 +171,17 @@ final class SettingsPanel: UIView {
         let sn = UILabel(); sn.font = .systemFont(ofSize: 12); sn.textColor = .secondaryLabel; sn.numberOfLines = 0
         sn.text = "A streak is keys in a row without backspacing something you just typed. A day counts at 50 keys and 90% accuracy. Only counts are kept; nothing you type is stored."
         content.addArrangedSubview(pad(sn))
-        header("Touch diagnostics")
-        let dg = UILabel(); dg.font = .monospacedSystemFont(ofSize: 11, weight: .regular); dg.textColor = .secondaryLabel; dg.numberOfLines = 0; dg.text = Diag.summary
-        content.addArrangedSubview(pad(dg))
-        let dr = UIButton(type: .system); dr.setTitle("Reset counters", for: .normal)
-        dr.addAction(UIAction { [weak self] _ in Diag.reset(); self?.rebuild() }, for: .touchUpInside)
-        content.addArrangedSubview(pad(dr))
-        let cp = UIButton(type: .system); cp.setTitle("Copy typing log (paste it to the developer)", for: .normal)
-        cp.addAction(UIAction { [weak cp] _ in UIPasteboard.general.string = Diag.logText; cp?.setTitle("Copied", for: .normal) }, for: .touchUpInside)
-        content.addArrangedSubview(pad(cp))
+        if ProStore.devTools {
+            header("Touch diagnostics")
+            let dg = UILabel(); dg.font = .monospacedSystemFont(ofSize: 11, weight: .regular); dg.textColor = .secondaryLabel; dg.numberOfLines = 0; dg.text = Diag.summary
+            content.addArrangedSubview(pad(dg))
+            let dr = UIButton(type: .system); dr.setTitle("Reset counters", for: .normal)
+            dr.addAction(UIAction { [weak self] _ in Diag.reset(); self?.rebuild() }, for: .touchUpInside)
+            content.addArrangedSubview(pad(dr))
+            let cp = UIButton(type: .system); cp.setTitle("Copy typing log (paste it to the developer)", for: .normal)
+            cp.addAction(UIAction { [weak cp] _ in UIPasteboard.general.string = Diag.logText; cp?.setTitle("Copied", for: .normal) }, for: .touchUpInside)
+            content.addArrangedSubview(pad(cp))
+        }
         header("Services and privacy")
         let kl = UILabel(); kl.text = s.klipyAccepted ? "KLIPY GIF search: allowed" : "KLIPY GIF search: asks the first time you open GIFs"; kl.font = .systemFont(ofSize: 15)
         if s.klipyAccepted {

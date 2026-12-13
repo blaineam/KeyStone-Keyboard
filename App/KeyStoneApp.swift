@@ -46,6 +46,8 @@ struct SetupList: View {
     @State private var enabled = false
     @State private var fullAccess = false
     @State private var score: TypingScore?
+    @State private var devTools = ProStore.devTools
+    @State private var versionTaps = 0
     @FocusState private var focused: Bool
 
     private func refresh() {
@@ -83,7 +85,7 @@ struct SetupList: View {
                 }
             } header: { Text("Try it") } footer: { Text("Type here, or open the keyboard's GIF search, tap a GIF, then tap here and choose Paste. A pasted GIF shows below.") }
 
-            if ProStore.canTestOverride {
+            if devTools {
                 Section {
                     Toggle("Pro unlocked", isOn: Binding(get: { store.isPro }, set: { store.setTestOverride($0) }))
                 } header: { Text("Developer") } footer: { Text("Only in builds installed from Xcode. Turn this off to test the free tier. The keyboard follows it the next time it opens. App Store and TestFlight builds never show this.") }
@@ -115,6 +117,13 @@ struct SetupList: View {
             Section {
                 Link("Privacy Policy", destination: Links.privacy)
                 Link("Terms of Use", destination: Links.terms)
+            } footer: {
+                Text("KeyStone \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""))")
+                    .frame(maxWidth: .infinity).padding(.top, 8)
+                    .onTapGesture {
+                        versionTaps += 1
+                        if versionTaps >= 7, ProStore.canTestOverride { versionTaps = 0; ProStore.setDevTools(!devTools); devTools = ProStore.devTools }
+                    }
             }
         }
         .onAppear { refresh() }
