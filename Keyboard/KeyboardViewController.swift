@@ -360,7 +360,10 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         // iOS does not deliver touches that land on fully transparent parts of a keyboard extension, so a tap in the gap between
         // keys was lost on the System theme. A background that is almost, but not quite, clear makes every point touchable.
         let touchable = UIColor(white: 0.5, alpha: 0.02)
-        view.backgroundColor = theme.background ?? touchable; grid.backgroundColor = theme.background == nil ? touchable : nil
+        // The colour goes on the toolbar and key area, never the root view: a background on the root view switches off the system's
+        // keyboard material inside it, which left the keyboard darker than the strips iOS draws above and below.
+        view.backgroundColor = theme.background
+        grid.backgroundColor = theme.background == nil ? touchable : nil; bar.backgroundColor = theme.background == nil ? touchable : nil
         extTop.backgroundColor = nil; extBottom.backgroundColor = nil
         // The system container behind the keyboard (top corners, bottom strip) is coloured too, so the theme reaches the frame.
         var host = view.superview; var depth = 0
