@@ -51,7 +51,8 @@ final class KlipyClient {
 
     private func fetch(_ path: String, _ query: [String: String]) async throws -> [GifItem] {
         var c = URLComponents(string: "https://api.klipy.com/api/v1/\(key)/\(path)")!
-        c.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        // The strictest content safety level the provider offers, on every search and trending request.
+        c.queryItems = query.merging(["content_filter": "high"]) { a, _ in a }.map { URLQueryItem(name: $0.key, value: $0.value) }
         guard let url = c.url else { throw KlipyError.badResponse }
         let (data, resp) = try await session.data(from: url)
         guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw KlipyError.badResponse }
