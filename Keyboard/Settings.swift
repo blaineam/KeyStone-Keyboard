@@ -45,6 +45,8 @@ final class Settings {
     var toolSettings: Bool { get { b("toolSettings") } set { set("toolSettings", newValue) } }
     var toolUndoRedo: Bool { get { b("toolUndoRedo") } set { set("toolUndoRedo", newValue) } }
     var emojiKey: Bool { get { b("emojiKey") } set { set("emojiKey", newValue) } }
+    /// Test switch: builds the keyboard without the helper views, system-container edits and extra gestures (applies next time it opens).
+    var minimalMode: Bool { get { b("minimalMode") } set { set("minimalMode", newValue) } }
     var twoTone: Bool { get { b("twoTone") } set { set("twoTone", newValue) } }
     var haptics: Bool { get { b("haptics") } set { set("haptics", newValue) } }
     var keyClick: Bool { get { b("keyClick") } set { set("keyClick", newValue) } }

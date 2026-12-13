@@ -129,8 +129,8 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         super.viewDidLoad()
         grid.delegate = self; grid.overlay = overlay
         (inputView as? KeyboardRootView)?.gridRef = grid
-        WindowSpy.install()
-        let spy = TouchSpy(); spy.cancelsTouchesInView = false; spy.delaysTouchesBegan = false; spy.delaysTouchesEnded = false; view.addGestureRecognizer(spy)
+        if !settings.minimalMode { WindowSpy.install()
+        let spy = TouchSpy(); spy.cancelsTouchesInView = false; spy.delaysTouchesBegan = false; spy.delaysTouchesEnded = false; view.addGestureRecognizer(spy) }
         for v in [bar, grid, overlay] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; view.addSubview(v) }
         overlay.addSubview(grid.popup); overlay.addSubview(grid.alternates)
         grid.popup.isHidden = true; grid.alternates.isHidden = true
@@ -155,14 +155,15 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         Diag.startWatchdog()
         registerForTraitChanges([UITraitVerticalSizeClass.self]) { (self: KeyboardViewController, _) in self.rebuildKeys(animated: false) }   // landscape uses shorter rows
         ProStore.shared.start()
-        for (dir, _) in [(UISwipeGestureRecognizer.Direction.left, 0), (.right, 1)] {
+        let minimal = settings.minimalMode
+        for (dir, _) in minimal ? [] : [(UISwipeGestureRecognizer.Direction.left, 0), (.right, 1)] {
             let g = UISwipeGestureRecognizer(target: self, action: #selector(threeFingerSwipe(_:)))
             g.direction = dir; g.numberOfTouchesRequired = 3; g.cancelsTouchesInView = false; view.addGestureRecognizer(g)
         }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self, UITraitHorizontalSizeClass.self]) { (vc: KeyboardViewController, _) in vc.rebuildKeys(animated: false) }
         impact.prepare()
         view.layer.cornerRadius = 0; view.layer.masksToBounds = false     // square, solid: rounded corners only let the host app's background show
-        for (v, top) in [(extTop, true), (extBottom, false)] {
+        for (v, top) in minimal ? [] : [(extTop, true), (extBottom, false)] {
             v.isUserInteractionEnabled = false; v.translatesAutoresizingMaskIntoConstraints = false
             view.insertSubview(v, at: 0)
             NSLayoutConstraint.activate([v.leadingAnchor.constraint(equalTo: view.leadingAnchor), v.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -170,9 +171,9 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
                                          top ? v.bottomAnchor.constraint(equalTo: view.topAnchor) : v.topAnchor.constraint(equalTo: view.bottomAnchor)])
         }
         topEdge.isUserInteractionEnabled = false; topEdge.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(topEdge)
+        if !minimal { view.addSubview(topEdge)
         NSLayoutConstraint.activate([topEdge.topAnchor.constraint(equalTo: view.topAnchor), topEdge.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                                     topEdge.trailingAnchor.constraint(equalTo: view.trailingAnchor), topEdge.heightAnchor.constraint(equalToConstant: 16)])
+                                     topEdge.trailingAnchor.constraint(equalTo: view.trailingAnchor), topEdge.heightAnchor.constraint(equalToConstant: 16)]) }
         NotificationCenter.default.addObserver(forName: UIPasteboard.changedNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.pasteboardChanged() }
         }
@@ -192,7 +193,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         super.viewWillAppear(animated)
         SharedFlags.setAsync(SharedFlags.fullAccessKey, hasFullAccess)
         Diag.resumeWatchdog()
-        Diag.log("settings: haptics \(settings.haptics ? "ON" : "off") · key click \(settings.keyClick ? "ON" : "off") · full access \(hasFullAccess)")
+        Diag.log("settings: MINIMAL \(settings.minimalMode ? "ON" : "off") · haptics \(settings.haptics ? "ON" : "off") · key click \(settings.keyClick ? "ON" : "off") · full access \(hasFullAccess)")
         DispatchQueue.main.async { [weak self] in self?.refreshAppearance() }     // the container exists by now
         let before = ProStore.cachedPro; ProStore.reloadTestOverride(); if before != ProStore.cachedPro { settingsChanged() }
         tailValid = false; refreshAppearance(); refreshReturnKey(); refreshState()
@@ -418,7 +419,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         view.backgroundColor = theme.background; extTop.backgroundColor = nil; extBottom.backgroundColor = nil
         // The system container behind the keyboard (top corners, bottom strip) is coloured too, so the theme reaches the frame.
         var host = view.superview; var depth = 0
-        while let h = host, depth < 8 { h.backgroundColor = nil; host = h.superview; depth += 1 }
+        while let h = host, depth < 8, !settings.minimalMode { h.backgroundColor = nil; host = h.superview; depth += 1 }
         topEdge.isHidden = true            // no edge blur: panels use glass headers instead
         bar.applyTheme()
         topEdge.tint(theme.text)
