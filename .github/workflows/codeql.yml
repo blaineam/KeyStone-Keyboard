@@ -19,7 +19,7 @@ jobs:
           - { language: actions, build-mode: none }
           - { language: swift, build-mode: manual }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Tools (before CodeQL starts tracing)
         if: matrix.language == 'swift'
         run: brew install xcodegen
