@@ -148,7 +148,7 @@ final class SearchField: UIView {
 /// Search field on the left, Cancel on the right. Shared by emoji search and GIF search.
 func searchRow(field: SearchField, cancel: @escaping () -> Void) -> UIView {
     let row = UIView()
-    let b = UIButton(type: .system); b.setTitle("Cancel", for: .normal); b.titleLabel?.font = .systemFont(ofSize: 17)
+    let b = UIButton(type: .system); b.setTitle("Cancel", for: .normal); b.titleLabel?.font = .systemFont(ofSize: 17); b.tintColor = Theme.accent
     b.addAction(UIAction { _ in cancel() }, for: .touchUpInside); b.accessibilityLabel = "searchCancel"
     b.setContentHuggingPriority(.required, for: .horizontal); b.setContentCompressionResistancePriority(.required, for: .horizontal)
     for v in [field, b] { v.translatesAutoresizingMaskIntoConstraints = false; row.addSubview(v) }
