@@ -15,14 +15,25 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [actions, swift]
-        build-mode: [none]
+        include:
+          - { language: actions, build-mode: none }
+          - { language: swift, build-mode: manual }
     steps:
       - uses: actions/checkout@v4
       - uses: github/codeql-action/init@v3
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+      - name: Build for analysis (Swift needs a real build)
+        if: matrix.language == 'swift'
+        env:
+          KLIPY_APP_KEY: ${{ secrets.KLIPY_APP_KEY }}
+        run: |
+          brew install xcodegen
+          Tools/generate-klipy.sh
+          xcodegen generate
+          xcodebuild -project KeyStone.xcodeproj -scheme KeyStone -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
       - uses: github/codeql-action/analyze@v3
         with:
           category: /language:${{ matrix.language }}
