@@ -225,6 +225,25 @@ final class KeyboardProbeTests: XCTestCase {
         print("PROBE field: \(field.value as? String ?? "nil")")
     }
 
+    /// Captures the keyboard's top edge in several hosts and after re-showing it, to see when iOS adds a strip above it.
+    func testStripProbe() throws {
+        let (app, field) = openKeyboard()
+        shot("strip-1-app-first")
+        app.swipeDown(); sleep(1); field.tap(); sleep(2); shot("strip-2-app-reshown")
+        XCUIDevice.shared.press(.home); sleep(2)
+        let sb = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        sb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).press(forDuration: 0.05, thenDragTo: sb.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)))
+        sleep(3); shot("strip-3-spotlight")
+        XCUIDevice.shared.press(.home); sleep(1)
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari"); safari.launch(); sleep(3)
+        let bar = safari.textFields.firstMatch; if bar.waitForExistence(timeout: 5) { bar.tap() } else { safari.buttons["Address"].firstMatch.tap() }
+        sleep(3); shot("strip-4-safari")
+        app.activate(); sleep(3); shot("strip-5-app-again")
+        if !app.buttons["Next keyboard"].exists { field.tap(); sleep(3) }
+        shot("strip-6-app-again-tapped")
+        app.swipeDown(); sleep(1); field.tap(); sleep(3); shot("strip-7-reshown")
+    }
+
     /// Prints what XCUI can see in the keyboard so capture tests can target controls by label.
     func testDumpKeyboard() throws {
         let (app, _) = openKeyboard()
