@@ -9,6 +9,9 @@ public enum ProCatalog {
     /// Themes that stay free. Every other theme is part of Pro.
     public static let freeThemes: Set<String> = ["system"]
     public static let cacheKey = "keystone.pro.cached"
+    /// Shared between the app and the keyboard through the keychain group. The keyboard is a separate, long-lived process with
+    /// its own StoreKit state and its own UserDefaults, so a purchase made in the app has to be handed over explicitly.
+    public static let sharedKey = "proUnlocked"
 }
 
 @MainActor
@@ -27,10 +30,17 @@ public final class ProStore {
 
     private init() { isPro = Self.cachedPro; Self.reloadTestOverride() }
 
+    /// The stored entitlement, held in memory so the key views can ask for it on every redraw. Read once from the shared keychain
+    /// (the app writes it) and falls back to this process's own cache.
+    private nonisolated(unsafe) static var storedPro: Bool = loadStored()
+    private nonisolated static func loadStored() -> Bool {
+        SharedFlags.getData(ProCatalog.sharedKey).map { $0.first == 1 } ?? UserDefaults.standard.bool(forKey: ProCatalog.cacheKey)
+    }
+
     /// Last known state, readable from anywhere without waiting for StoreKit.
     public nonisolated static var cachedPro: Bool {
         if canTestOverride { return testOverride ?? true }    // dev installs default to Pro unlocked; the app can switch it off to test the free tier
-        return UserDefaults.standard.bool(forKey: ProCatalog.cacheKey)
+        return storedPro
     }
 
     // MARK: Developer override (builds installed straight from Xcode only; App Store and TestFlight builds never have it)
@@ -77,13 +87,33 @@ public final class ProStore {
         Task { await refresh() }
     }
 
+    /// Re-reads what the app stored in the shared keychain. The keyboard calls this each time it appears, so a purchase made in
+    /// the app shows up the next time the keyboard opens without waiting on this process's own StoreKit listener.
+    public func syncFromShared() {
+        guard let data = SharedFlags.getData(ProCatalog.sharedKey) else { return }
+        Self.storedPro = data.first == 1
+        let effective = Self.cachedPro
+        guard effective != isPro else { return }
+        isPro = effective
+        onChange?()
+    }
+
     public func refresh() async {
         var entitled = false
         for await result in Transaction.currentEntitlements {
             if case .verified(let t) = result, t.productID == ProCatalog.productID, t.revocationDate == nil { entitled = true }
         }
-        apply(entitled)
+        if entitled { apply(true) }
+        else if await isRevoked() { apply(false) }
+        // Otherwise StoreKit simply has not answered yet (offline, still syncing, an extension that started a moment ago):
+        // that is not evidence of a refund, so whatever was unlocked stays unlocked.
         if product == nil { product = try? await Product.products(for: [ProCatalog.productID]).first }
+    }
+
+    /// True only when the App Store says the purchase was refunded or revoked.
+    private func isRevoked() async -> Bool {
+        if case .verified(let t)? = await Transaction.latest(for: ProCatalog.productID) { return t.revocationDate != nil }
+        return false
     }
 
     public func buy() async {
@@ -111,6 +141,8 @@ public final class ProStore {
 
     private func apply(_ entitled: Bool) {
         UserDefaults.standard.set(entitled, forKey: ProCatalog.cacheKey)
+        Self.storedPro = entitled
+        SharedFlags.setAsync(ProCatalog.sharedKey, entitled)       // the keyboard reads this
         let effective = Self.cachedPro
         guard effective != isPro else { return }
         isPro = effective

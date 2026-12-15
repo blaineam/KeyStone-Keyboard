@@ -103,7 +103,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
             let g = UISwipeGestureRecognizer(target: self, action: #selector(threeFingerSwipe(_:)))
             g.direction = dir; g.numberOfTouchesRequired = 3; g.cancelsTouchesInView = false; view.addGestureRecognizer(g)
         }
-        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self, UITraitHorizontalSizeClass.self]) { (vc: KeyboardViewController, _) in vc.rebuildKeys(animated: false) }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitVerticalSizeClass.self, UITraitHorizontalSizeClass.self]) { (vc: KeyboardViewController, _) in vc.refreshAppearance(); vc.rebuildKeys(animated: false) }
         impact.prepare()
         view.layer.cornerRadius = 0; view.layer.masksToBounds = false     // square, solid: rounded corners only let the host app's background show
         for (v, top) in [(extTop, true), (extBottom, false)] {
@@ -134,7 +134,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         themeFade.locations = [0, NSNumber(value: Double(1 - 12 / h)), 1]
         themeBack.layer.mask = themeFade
     }
-    override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); CATransaction.begin(); CATransaction.setDisableActions(true); layoutThemeFade(); CATransaction.commit(); fitTopExtension() }
+    override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); if view.window?.traitCollection.userInterfaceStyle != lastWindowStyle { refreshAppearance() }; CATransaction.begin(); CATransaction.setDisableActions(true); layoutThemeFade(); CATransaction.commit(); fitTopExtension() }
     private let extTop = UIView(), extBottom = UIView()
     private var extTopHeight: NSLayoutConstraint?
     /// iOS draws its own rounded sheet behind the keyboard and starts our view a little below the sheet's top. That strip is
@@ -158,9 +158,17 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         Diag.resumeWatchdog()
         DispatchQueue.main.async { [weak self] in self?.refreshAppearance() }     // the container exists by now
         let before = ProStore.cachedPro; ProStore.reloadTestOverride(); if before != ProStore.cachedPro { settingsChanged() }
+        // This process can stay alive for days. A purchase made in the app reaches it through the shared keychain, and StoreKit is
+        // asked again each time the keyboard appears in case the update listener missed it.
+        ProStore.shared.syncFromShared()
+        Task { await ProStore.shared.refresh() }
         tailValid = false; refreshAppearance(); refreshReturnKey(); refreshState()
         if hasFullAccess, settings.clipboardAuto { clipboard.capture() }
         bar.setClipboardBadge(!settings.clipboardAuto && clipboard.hasUnseenChange)
+    }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        refreshAppearance()         // the host's keyboard appearance and the window's style are settled by now
     }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated); saveLearning(); saveScore();
@@ -400,13 +408,24 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         topEdge.isHidden = true            // no edge blur: panels use glass headers instead
         bar.applyTheme()
         topEdge.tint(theme.text)
-        if let forced = theme.style { view.overrideUserInterfaceStyle = forced; return }
-        switch proxy.keyboardAppearance ?? .default {
-        case .dark: view.overrideUserInterfaceStyle = .dark
-        case .light: view.overrideUserInterfaceStyle = .light
-        default: view.overrideUserInterfaceStyle = .unspecified
+        let wanted: UIUserInterfaceStyle
+        if let forced = theme.style { wanted = forced }
+        else {
+            switch proxy.keyboardAppearance ?? .default {
+            case .dark: wanted = .dark
+            case .light: wanted = .light
+            default: wanted = .unspecified
+            }
         }
+        lastWindowStyle = view.window?.traitCollection.userInterfaceStyle
+        if view.overrideUserInterfaceStyle != wanted { view.overrideUserInterfaceStyle = wanted }
+        // Keys read the style when they are built, and a key built before it joined the window saw "unspecified" (light). Whatever
+        // changed, bring every key up to date, so a dark system never keeps light keys.
+        grid.refreshKeyColors()
     }
+    /// The system's own style for the keyboard window, which our override on the view does not touch. A change here means the
+    /// system switched between light and dark while the keyboard was alive.
+    private var lastWindowStyle: UIUserInterfaceStyle?
     private func settingsChanged() { refreshAppearance(); rebuildKeys(animated: true); refreshState() }
 
     /// A swipe up opens the number row one step (digits in the toolbar space, then digits plus toolbar); a swipe down closes it.

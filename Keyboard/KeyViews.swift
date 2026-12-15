@@ -89,6 +89,9 @@ final class KeyView: UIView {
         }
         glass?.isHidden = !want
     }
+    func refreshAppearance() { refreshColors() }
+    /// A key is built before it has a window, and then its traits are the defaults (light). Look again once it is on screen.
+    override func didMoveToWindow() { super.didMoveToWindow(); if window != nil { refreshColors() } }
     private func refreshColors() {
         let dark = traitCollection.userInterfaceStyle == .dark
         refreshGlass()
@@ -307,6 +310,7 @@ final class KeyGrid: UIView {
     required init?(coder: NSCoder) { fatalError() }
 
     var dark: Bool { traitCollection.userInterfaceStyle == .dark }
+    func refreshKeyColors() { rows.forEach { $0.keys.forEach { $0.refreshAppearance() } } }
 
     func setRows(_ new: [(indent: CGFloat, keys: [KeyView])]) {
         rows.forEach { $0.keys.forEach { $0.removeFromSuperview() } }
