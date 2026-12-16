@@ -12,8 +12,15 @@ struct KeyStoneApp: App {
             RootView().environment(store).task {
                 // Screenshot runs choose the tier to show. Ignored by App Store and TestFlight builds.
                 let args = ProcessInfo.processInfo.arguments
-                if let i = args.firstIndex(of: "-ksProTest"), i + 1 < args.count { store.setTestOverride(args[i + 1] == "pro") }
+                if let i = args.firstIndex(of: "-ksProTest"), i + 1 < args.count {
+                    if args[i + 1] == "real" { store.setRealMode(true) } else { store.setRealMode(false); store.setTestOverride(args[i + 1] == "pro") }
+                }
+                // Dev installs only: stands in for the Miller Suite layer's answer, to prove the keyboard follows it.
+                if ProStore.canTestOverride, let i = args.firstIndex(of: "-ksSuiteTest"), i + 1 < args.count { store.applySuite(covered: args[i + 1] == "on") }
                 store.start()
+                #if canImport(MillerSuite)
+                KeyStoneSuite.shared.start()
+                #endif
             }
         }
     }
@@ -37,7 +44,13 @@ struct RootView: View {
                     }
                 }
         }
-        .sheet(isPresented: $showPro) { ProSheet() }
+        .sheet(isPresented: $showPro) {
+            #if canImport(MillerSuite)
+            KeyStoneSuitePaywall()          // Suite build: own Pro plus the Suite and Ultimate plans
+            #else
+            ProSheet()
+            #endif
+        }
     }
 }
 
@@ -111,7 +124,7 @@ struct SetupList: View {
 
             Section {
                 if store.isPro {
-                    Label("KeyStone Pro is unlocked. Thank you.", systemImage: "heart.fill")
+                    Label(store.proFromSuiteOnly ? "KeyStone Pro is unlocked with Miller Suite." : "KeyStone Pro is unlocked. Thank you.", systemImage: "heart.fill")
                 } else {
                     Button { showPro = true } label: {
                         HStack { Text("KeyStone Pro"); Spacer(); Text(store.priceText.isEmpty ? "Optional" : store.priceText).foregroundStyle(.secondary) }
@@ -159,11 +172,11 @@ struct ProSheet: View {
                     feature("photo.on.rectangle", "GIF search", "Find and share GIFs without leaving the keyboard.")
                     feature("curlybraces", "Developer symbols", "A symbols page and tab key for code.")
                 } footer: {
-                    Text("KeyStone Pro is an in-app purchase. It is a single payment, not a subscription.")
+                    Text("KeyStone Pro is an optional in-app purchase. It is a single payment, not a subscription. Miller Suite and Ultimate subscribers get KeyStone Pro free.")
                 }
                 Section {
                     if store.isPro {
-                        Label("Unlocked. Thank you.", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+                        Label(store.proFromSuiteOnly ? "Unlocked with your Miller Suite subscription." : "Unlocked. Thank you.", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
                     } else {
                         Button {
                             Task { await store.buy() }
@@ -175,7 +188,7 @@ struct ProSheet: View {
                     if let m = store.message { Text(m).font(.footnote).foregroundStyle(.secondary) }
                 }
                 Section {
-                    Text("Everything paid is completely optional, and the free keyboard stays free either way. Buying Pro helps fund new features and the fixes every new device and OS update needs. KeyStone is one person maintaining 24+ apps in spare time, and your support is appreciated if you find it useful.")
+                    Text("Everything paid is completely optional, and the free keyboard stays free either way. Pro is also included free with Miller Suite and Ultimate subscriptions. Buying Pro, or subscribing, helps fund new features and the fixes every new device and OS update needs. KeyStone is one person maintaining 24+ apps in spare time, and your support is appreciated if you find it useful.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section {

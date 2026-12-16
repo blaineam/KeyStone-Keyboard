@@ -1,0 +1,24 @@
+# The Miller Suite build: project.yml plus the private MillerSuite package, the private registry and Apple's root.
+# The open-source build (project.yml alone) is the plain one-purchase app and carries none of these.
+#
+#   MILLER_SUITE_PATH=~/Worktrees/ark-millersuite/MillerSuite \
+#   MILLER_SUITE_REGISTRY=.../_private/miller-suite-registry.json \
+#   MILLER_SUITE_ROOT_CERT=.../AppleRootCA-G3.cer \
+#   Tools/gen-suite-project.sh
+include:
+  - project.yml
+packages:
+  MillerSuite:
+    path: ${MILLER_SUITE_PATH}
+targets:
+  KeyStone:
+    dependencies:
+      - package: MillerSuite
+    sources:
+      - path: .suite-inputs/MillerSuiteRegistry.json
+        buildPhase: resources
+      - path: .suite-inputs/AppleRootCA-G3.cer
+        buildPhase: resources
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: App/KeyStoneSuite.entitlements

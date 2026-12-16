@@ -392,3 +392,29 @@ private func realEmoji() throws -> EmojiIndex {
         #expect((u.pairs["the"] ?? [:]).count <= 24)
     }
 }
+
+@Suite struct ProGrantsTests {
+    @Test func nothingHeldIsFree() { #expect(!ProGrants().isPro) }
+    @Test func ownPurchaseAlone() { #expect(ProGrants(own: true).isPro) }
+    @Test func suiteAlone() { #expect(ProGrants(suite: true).isPro) }
+    @Test func both() { #expect(ProGrants(own: true, suite: true).isPro) }
+    @Test func suiteLapsesWhileOwnHolds() {
+        let g = ProGrants(own: true, suite: true).settingSuite(false)
+        #expect(g.isPro); #expect(g.own); #expect(!g.suite)
+    }
+    @Test func ownRefundedWhileSuiteHolds() {
+        let g = ProGrants(own: true, suite: true).settingOwn(false)
+        #expect(g.isPro); #expect(g.suite); #expect(!g.own)
+    }
+    @Test func lastGrantLapsingLocksPro() {
+        #expect(!ProGrants(suite: true).settingSuite(false).isPro)
+        #expect(!ProGrants(own: true).settingOwn(false).isPro)
+    }
+    @Test func suiteNeverRemovesOwn() {
+        #expect(ProGrants(own: true).settingSuite(true).settingSuite(false).own)
+    }
+    @Test func unstoredFlagsFallBackToTheCache() {
+        #expect(ProGrants.load(own: nil, suite: nil, fallbackOwn: false, fallbackSuite: true).isPro)
+        #expect(!ProGrants.load(own: false, suite: nil, fallbackOwn: true, fallbackSuite: false).own)   // a stored answer beats the cache
+    }
+}

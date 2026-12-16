@@ -71,6 +71,31 @@ final class KeyboardProbeTests: XCTestCase {
         p(201, 500).press(forDuration: 0.05, thenDragTo: p(201, 560)); sleep(1); shot("nr-after-swipe-down")
     }
 
+    /// Miller Suite: the app copies the Suite answer into the shared keychain group and the keyboard follows it.
+    /// Launch args: `-ksProTest real` (use the real grants, not the dev default of unlocked), `-ksSuiteTest on|off` (stands in for the Suite layer).
+    private func suiteProbe(_ suite: String) -> Bool {
+        let app = XCUIApplication(); app.launchArguments = ["-ksProTest", "real", "-ksSuiteTest", suite]; app.launch()
+        let field = app.descendants(matching: .any)["tryfield"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap()
+        var n = 0
+        while !app.buttons["undo"].firstMatch.waitForExistence(timeout: 3) && n < 5 {
+            let globe = app.buttons["Next keyboard"].firstMatch
+            if globe.exists { globe.tap() } else { field.tap() }
+            n += 1
+        }
+        sleep(2)
+        if !app.buttons["gif"].firstMatch.isHittable, app.buttons["showTools"].firstMatch.exists { app.buttons["showTools"].firstMatch.tap(); sleep(1) }
+        let gif = app.buttons["gif"].firstMatch
+        XCTAssertTrue(gif.waitForExistence(timeout: 5), "GIF tool not found")
+        gif.tap(); sleep(2)
+        let locked = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'is part of KeyStone Pro'")).firstMatch.exists
+        shot("suite-\(suite)-\(locked ? "locked" : "unlocked")")
+        print("PROBE suite=\(suite) keyboard-pro-locked=\(locked)")
+        return locked
+    }
+    func testSuiteCoveredUnlocksKeyboard() throws { XCTAssertFalse(suiteProbe("on")) }
+    func testSuiteLapsedLocksKeyboard() throws { XCTAssertTrue(suiteProbe("off")) }
+
     private func openKeyboard() -> (XCUIApplication, XCUIElement) {
         let app = XCUIApplication(); app.launch()
         let field = app.descendants(matching: .any)["tryfield"]

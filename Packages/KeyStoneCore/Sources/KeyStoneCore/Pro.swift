@@ -12,6 +12,26 @@ public enum ProCatalog {
     /// Shared between the app and the keyboard through the keychain group. The keyboard is a separate, long-lived process with
     /// its own StoreKit state and its own UserDefaults, so a purchase made in the app has to be handed over explicitly.
     public static let sharedKey = "proUnlocked"
+    /// Whether a Miller Suite or Ultimate subscription covers KeyStone. Written by the app (which verifies the signed receipt) into
+    /// the same shared keychain group the keyboard already reads, so the keyboard never has to verify or join the Suite group itself.
+    public static let suiteKey = "suiteCovers"
+    public static let suiteCacheKey = "keystone.pro.suite.cached"
+    public static let bundleID = "com.wemiller.keystone"
+}
+
+/// The two independent ways to hold Pro: KeyStone's own purchase, and a Miller Suite or Ultimate subscription that covers it.
+/// Pro is on when either holds. Each is stored on its own, so one lapsing or being refunded never touches the other.
+public struct ProGrants: Equatable, Sendable {
+    public var own: Bool
+    public var suite: Bool
+    public init(own: Bool = false, suite: Bool = false) { self.own = own; self.suite = suite }
+    public var isPro: Bool { own || suite }
+    public func settingOwn(_ v: Bool) -> ProGrants { ProGrants(own: v, suite: suite) }
+    public func settingSuite(_ v: Bool) -> ProGrants { ProGrants(own: own, suite: v) }
+    /// Reads the stored flags; `nil` means "never stored" and falls back to `fallback`.
+    public static func load(own: Bool?, suite: Bool?, fallbackOwn: Bool, fallbackSuite: Bool) -> ProGrants {
+        ProGrants(own: own ?? fallbackOwn, suite: suite ?? fallbackSuite)
+    }
 }
 
 @MainActor
@@ -32,15 +52,18 @@ public final class ProStore {
 
     /// The stored entitlement, held in memory so the key views can ask for it on every redraw. Read once from the shared keychain
     /// (the app writes it) and falls back to this process's own cache.
-    private nonisolated(unsafe) static var storedPro: Bool = loadStored()
-    private nonisolated static func loadStored() -> Bool {
-        SharedFlags.getData(ProCatalog.sharedKey).map { $0.first == 1 } ?? UserDefaults.standard.bool(forKey: ProCatalog.cacheKey)
+    private nonisolated(unsafe) static var grants: ProGrants = loadStored()
+    private nonisolated static func loadStored() -> ProGrants {
+        ProGrants.load(own: SharedFlags.getData(ProCatalog.sharedKey).map { $0.first == 1 },
+                       suite: SharedFlags.getData(ProCatalog.suiteKey).map { $0.first == 1 },
+                       fallbackOwn: UserDefaults.standard.bool(forKey: ProCatalog.cacheKey),
+                       fallbackSuite: UserDefaults.standard.bool(forKey: ProCatalog.suiteCacheKey))
     }
 
     /// Last known state, readable from anywhere without waiting for StoreKit.
     public nonisolated static var cachedPro: Bool {
-        if canTestOverride { return testOverride ?? true }    // dev installs default to Pro unlocked; the app can switch it off to test the free tier
-        return storedPro
+        if canTestOverride, !realMode { return testOverride ?? true }    // dev installs default to Pro unlocked; the app can switch it off to test the free tier
+        return grants.isPro
     }
 
     // MARK: Developer override (builds installed straight from Xcode only; App Store and TestFlight builds never have it)
@@ -59,12 +82,23 @@ public final class ProStore {
     public nonisolated static var devTools: Bool { canTestOverride && SharedFlags.get("devTools") }
     public nonisolated static func setDevTools(_ on: Bool) { if canTestOverride { SharedFlags.set("devTools", on) } }
     private nonisolated(unsafe) static var testOverrideValue: Bool?
+    private nonisolated(unsafe) static var realModeValue = false
+    private nonisolated static let realKey = "testProReal"
+    /// Dev installs only: ignore the default-unlocked override and use the real grants (own purchase, Suite), so the Suite path can be tested.
+    public nonisolated static var realMode: Bool { canTestOverride && realModeValue }
+    public func setRealMode(_ on: Bool) {
+        guard Self.canTestOverride else { return }
+        SharedFlags.setData(Self.realKey, Data([on ? 1 : 0]))
+        Self.realModeValue = on
+        isPro = Self.cachedPro; onChange?()
+    }
     private nonisolated static let testKey = "testProOverride"
     public nonisolated static var testOverride: Bool? { testOverrideValue }
     /// Re-read the override shared between the app and the keyboard.
     public nonisolated static func reloadTestOverride() {
         guard canTestOverride else { return }
         testOverrideValue = SharedFlags.getData(testKey).map { $0.first == 1 }
+        realModeValue = SharedFlags.get(realKey)
     }
     public func setTestOverride(_ on: Bool) {
         guard Self.canTestOverride else { return }
@@ -90,8 +124,10 @@ public final class ProStore {
     /// Re-reads what the app stored in the shared keychain. The keyboard calls this each time it appears, so a purchase made in
     /// the app shows up the next time the keyboard opens without waiting on this process's own StoreKit listener.
     public func syncFromShared() {
-        guard let data = SharedFlags.getData(ProCatalog.sharedKey) else { return }
-        Self.storedPro = data.first == 1
+        let own = SharedFlags.getData(ProCatalog.sharedKey).map { $0.first == 1 }
+        let suite = SharedFlags.getData(ProCatalog.suiteKey).map { $0.first == 1 }
+        guard own != nil || suite != nil else { return }
+        Self.grants = ProGrants(own: own ?? Self.grants.own, suite: suite ?? Self.grants.suite)
         let effective = Self.cachedPro
         guard effective != isPro else { return }
         isPro = effective
@@ -141,8 +177,24 @@ public final class ProStore {
 
     private func apply(_ entitled: Bool) {
         UserDefaults.standard.set(entitled, forKey: ProCatalog.cacheKey)
-        Self.storedPro = entitled
+        Self.grants = Self.grants.settingOwn(entitled)
         SharedFlags.setAsync(ProCatalog.sharedKey, entitled)       // the keyboard reads this
+        publish()
+    }
+
+    /// Called by the app's Miller Suite layer with whether a verified Suite or Ultimate subscription covers KeyStone. Only the Suite
+    /// half changes; a purchase of Pro itself is untouched either way. The keyboard reads it from the shared keychain.
+    public func applySuite(covered: Bool) {
+        UserDefaults.standard.set(covered, forKey: ProCatalog.suiteCacheKey)
+        Self.grants = Self.grants.settingSuite(covered)
+        SharedFlags.setAsync(ProCatalog.suiteKey, covered)
+        publish()
+    }
+
+    /// True when Pro is on only because of the Suite (no own purchase), so the app can say so.
+    public var proFromSuiteOnly: Bool { Self.grants.suite && !Self.grants.own }
+
+    private func publish() {
         let effective = Self.cachedPro
         guard effective != isPro else { return }
         isPro = effective
