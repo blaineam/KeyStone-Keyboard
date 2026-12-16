@@ -5,6 +5,9 @@ import XCTest
 /// what the keyboard reports. Results are printed as "PROBE <name>: <text>" lines.
 @MainActor
 final class KeyboardProbeTests: XCTestCase {
+    /// Launches the app once so it (and its keyboard) is installed before Settings is walked.
+    func testAAInstall() throws { let a = XCUIApplication(); a.launch(); sleep(3); a.terminate() }
+
     /// Walks the real Settings flow users follow: General > Keyboard > Keyboards > Add New Keyboard > KeyStone.
     func testAEnableKeyboard() throws {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
@@ -74,7 +77,7 @@ final class KeyboardProbeTests: XCTestCase {
     /// Miller Suite: the app copies the Suite answer into the shared keychain group and the keyboard follows it.
     /// Launch args: `-ksProTest real` (use the real grants, not the dev default of unlocked), `-ksSuiteTest on|off` (stands in for the Suite layer).
     private func suiteProbe(_ suite: String) -> Bool {
-        let app = XCUIApplication(); app.launchArguments = ["-ksProTest", "real", "-ksSuiteTest", suite]; app.launch()
+        let app = XCUIApplication(bundleIdentifier: "com.wemiller.keystone"); app.launchArguments = ["-ksProTest", "real", "-ksSuiteTest", suite]; app.launch()
         let field = app.descendants(matching: .any)["tryfield"]
         XCTAssertTrue(field.waitForExistence(timeout: 10)); field.tap()
         var n = 0
@@ -85,12 +88,18 @@ final class KeyboardProbeTests: XCTestCase {
         }
         sleep(2)
         if !app.buttons["gif"].firstMatch.isHittable, app.buttons["showTools"].firstMatch.exists { app.buttons["showTools"].firstMatch.tap(); sleep(1) }
+        // The keyboard process outlives each launch: close any panel an earlier probe left open.
+        for l in ["searchCancel", "panelDone", "emojiABC"] where app.buttons[l].firstMatch.exists { app.buttons[l].firstMatch.tap(); sleep(1) }
         let gif = app.buttons["gif"].firstMatch
+        shot("suite-\(suite)-before-gif")
         XCTAssertTrue(gif.waitForExistence(timeout: 5), "GIF tool not found")
         gif.tap(); sleep(2)
         let locked = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'is part of KeyStone Pro'")).firstMatch.exists
+        let opened = app.buttons["searchCancel"].firstMatch.exists
         shot("suite-\(suite)-\(locked ? "locked" : "unlocked")")
-        print("PROBE suite=\(suite) keyboard-pro-locked=\(locked)")
+        print("PROBE suite=\(suite) keyboard-pro-locked=\(locked) gif-panel-open=\(opened)")
+        XCTAssertTrue(locked != opened, "expected exactly one of the Pro panel or the GIF panel")
+        for l in ["searchCancel", "panelDone"] where app.buttons[l].firstMatch.exists { app.buttons[l].firstMatch.tap(); sleep(1) }
         return locked
     }
     func testSuiteCoveredUnlocksKeyboard() throws { XCTAssertFalse(suiteProbe("on")) }
