@@ -50,6 +50,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.wemiller.keystone.uitests
         GENERATE_INFOPLIST_FILE: YES
+        # StoreKitTest's own header carries a deprecation warning that the project-wide warnings-as-errors would turn into a failure.
+        SWIFT_TREAT_WARNINGS_AS_ERRORS: NO
   KeyStoneKeyboard:
     type: app-extension
     platform: iOS

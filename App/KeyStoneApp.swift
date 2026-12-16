@@ -32,7 +32,8 @@ enum Links {
 }
 
 struct RootView: View {
-    @State private var showPro = false
+    /// Dev installs only: `-KeyStoneShowPaywall` opens the Pro sheet at launch (used by the UI tests).
+    @State private var showPro = ProStore.canTestOverride && ProcessInfo.processInfo.arguments.contains("-KeyStoneShowPaywall")
     @Environment(ProStore.self) private var store
     var body: some View {
         NavigationStack {
