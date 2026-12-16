@@ -65,7 +65,11 @@ final class KeyStoneSuite {
         let verifier = SuiteVerifier(trust: trust, allowedBundleIDs: catalog.sellingBundleIDs.union([KeyStoneSuiteConfig.bundleID]),
                                      acceptedEnvironments: envs)
         let keychain = KeychainEntitlementStore(accessGroup: Self.keychainAccessGroup(), service: KeyStoneSuiteConfig.keychainService)
-        access = SuiteAccess(verifier: verifier, stores: [keychain, CloudKitEntitlementStore(containerID: KeyStoneSuiteConfig.cloudContainer)],
+        var stores: [SuiteEntitlementStore] = [keychain]
+        #if !targetEnvironment(simulator)
+        stores.append(CloudKitEntitlementStore(containerID: KeyStoneSuiteConfig.cloudContainer))   // CKContainer traps where the container is not provisioned (simulator)
+        #endif
+        access = SuiteAccess(verifier: verifier, stores: stores,
                              own: StoreKitSuiteSource(bundleID: KeyStoneSuiteConfig.bundleID), catalog: catalog)
     }
 
