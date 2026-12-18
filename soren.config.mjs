@@ -1,0 +1,50 @@
+// soren.config.mjs — QA suites for KeyStone.
+//
+// Run:   node ../_shared/soren/soren.mjs run KeyStone
+//        node ../_shared/soren/soren.mjs run KeyStone keyboard
+//
+// Simulator suites run in the QA guest, never on this Mac (see ~/.soren/vm.json).
+export default {
+  name: 'KeyStone',
+  suites: {
+    // KeyStoneCore: autocorrect, swipe decoding, learning, next-word prediction, Pro grants, and the typing simulator that
+    // holds the measured word-error rate (TypingModelTests). Pure Swift, no simulator.
+    core: {
+      type: 'cmd',
+      cmd: 'swift',
+      args: ['test'],
+      cwd: 'Packages/KeyStoneCore',
+      description: 'KeyStoneCore package tests (autocorrect, swipe, learning, typing-accuracy simulator)',
+      tags: ['regression'],
+    },
+
+    // The keyboard's own code (key grid, touch handling, view controller) compiled into a test bundle and typed on through a
+    // fake text field: rollover order, autocorrect and its undo, missed spaces, the numbers page returning to letters,
+    // sliding from 123, the space-bar cursor, swipe typing, field types, light and dark keys, keyboard height.
+    keyboard: {
+      type: 'xcodebuild-test',
+      project: 'KeyStone.xcodeproj',
+      scheme: 'KeyStoneKeyboardTests',
+      destination: 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0',
+      xcodegen: true,
+      description: 'Keyboard logic and touch handling on a fake text field (typing order, pages, cursor, swipe, appearance)',
+      tags: ['regression'],
+    },
+
+    // The app and the keyboard extension still compile for iOS, warnings as errors.
+    ios: {
+      type: 'xcodebuild-test',
+      action: 'build',
+      project: 'KeyStone.xcodeproj',
+      scheme: 'KeyStone',
+      destination: 'platform=iOS Simulator,name=iPhone 17 Pro,OS=27.0',
+      xcodegen: true,
+      description: 'iOS build gate (app + keyboard extension)',
+    },
+
+    // NOTE: UITests/ (KeyboardProbeTests, PaywallLayoutTests) drive the real keyboard through Settings and are capture and
+    // probe rigs with few assertions. They are not declared here because `soren run KeyStone` runs every declared suite.
+  },
+
+  release: { requireGreen: ['core', 'keyboard', 'ios'] },
+};

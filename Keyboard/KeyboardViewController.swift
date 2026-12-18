@@ -30,10 +30,15 @@ final class PassthroughView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { nil }
 }
 
-final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
+class KeyboardViewController: UIInputViewController, KeyGridDelegate {
+    /// Where the word lists are read from. The keyboard's own bundle; tests point it at theirs.
+    nonisolated(unsafe) static var resourceBundle = Bundle.main
+    var engineReady: Bool { engine != nil }
+    var currentPage: Page { page }
+    var keyboardHeight: CGFloat { heightConstraint.constant }
     private let settings = Settings.shared
     let bar = SuggestionBar()
-    private let grid = KeyGrid()
+    let grid = KeyGrid()
     private let overlay = PassthroughView()
     var panel: UIView?
     var topPanel: UIView?
@@ -53,11 +58,12 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     private var swipeAlternatives: (word: String, alts: [String])?
     private var pendingResult = SuggestionResult()
     private let impact = UIImpactFeedbackGenerator(style: .light)
-    private var userLexiconURL: URL = {
+    static var defaultUserLexiconURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("user-lexicon.json")
-    }()
+    }
+    private var userLexiconURL = KeyboardViewController.defaultUserLexiconURL
     private var learnedSinceSave = 0
     let clipboard = ClipboardStore()
     private var tokenEdited = false
@@ -183,14 +189,14 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     private func externalChange() { if Date().timeIntervalSince(lastLocalEdit) > 0.6 { tailValid = false } }
 
     private nonisolated static func loadResources(userURL: URL) -> (SuggestionEngine, SwipeDecoder, EmojiIndex)? {
-        guard let lexURL = Bundle.main.url(forResource: "en.lex", withExtension: "txt"),
-              let emojiURL = Bundle.main.url(forResource: "emoji.en", withExtension: "tsv"),
+        guard let lexURL = resourceBundle.url(forResource: "en.lex", withExtension: "txt"),
+              let emojiURL = resourceBundle.url(forResource: "emoji.en", withExtension: "tsv"),
               let lexText = try? String(contentsOf: lexURL, encoding: .utf8),
               let emojiText = try? String(contentsOf: emojiURL, encoding: .utf8) else { return nil }
-        let proper = Bundle.main.url(forResource: "casing.en", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map(ProperForms.init(text:)) ?? ProperForms()
+        let proper = resourceBundle.url(forResource: "casing.en", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) }.map(ProperForms.init(text:)) ?? ProperForms()
         let lex = Lexicon(tsv: lexText, extraWords: proper.words), emoji = EmojiIndex(tsv: emojiText)
         // Mapped, not read: the table is searched in place.
-        let next = Bundle.main.url(forResource: "next.en", withExtension: "txt").flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }.map(NextWords.init(data:)) ?? NextWords()
+        let next = resourceBundle.url(forResource: "next.en", withExtension: "txt").flatMap { try? Data(contentsOf: $0, options: .mappedIfSafe) }.map(NextWords.init(data:)) ?? NextWords()
         return (SuggestionEngine(lexicon: lex, user: UserLexicon.load(from: userURL), emoji: emoji, proper: proper, nextWords: next), SwipeDecoder(lexicon: lex), emoji)
     }
     private func loadData() {

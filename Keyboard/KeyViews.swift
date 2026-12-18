@@ -91,6 +91,8 @@ final class KeyView: UIView {
     }
     func refreshAppearance() { refreshColors() }
     /// Hides the legend while the space bar is being used as a trackpad, the way the stock keyboard blanks its keys.
+    /// True when the key's face is the dark-keyboard colour (darker than mid grey).
+    var faceIsDark: Bool { var w: CGFloat = 0; face.backgroundColor?.getWhite(&w, alpha: nil); return w < 0.5 }
     func setBlank(_ on: Bool) { label.alpha = on ? 0 : 1; icon.alpha = on ? 0 : 1 }
     /// A key is built before it has a window, and then its traits are the defaults (light). Look again once it is on screen.
     override func didMoveToWindow() { super.didMoveToWindow(); if window != nil { refreshColors() } }
@@ -292,7 +294,14 @@ final class KeyGrid: UIView {
     private let trail = CAShapeLayer()
     private(set) var rows: [(indent: CGFloat, keys: [KeyView])] = []
     var letterRowOffset = 0                 // index of the qwerty row (1 when the number row is showing)
+    /// The height each row would like. The host decides the keyboard's real height (Spotlight and Siri search hold it at the
+    /// height they first gave it, whatever the keyboard asks for), so rows are laid out at `rowH`: this, or less when every
+    /// row has to fit in a shorter keyboard. No row is ever placed outside the view.
     var rowHeight: CGFloat = 54 { didSet { setNeedsLayout() } }
+    var rowH: CGFloat {
+        guard !rows.isEmpty, bounds.height > 0 else { return rowHeight }
+        return min(rowHeight, bounds.height / CGFloat(rows.count))
+    }
 
     private enum Mode { case pressed, swipe, alternates, cursor, deleteSwipe, pageSlide, committed }
     /// Where the finger was for the tap being delivered, in the decoder's key units. Read by the delegate inside gridTap.
@@ -306,7 +315,8 @@ final class KeyGrid: UIView {
         let t0: TimeInterval
         init(key: KeyView, at p: CGPoint, time: TimeInterval) { self.key = key; start = p; t0 = time; path = [p]; cursorAnchor = p.x; deleteAnchor = p.x }
     }
-    private var tracks: [UITouch: Track] = [:]
+    private var tracks: [AnyHashable: Track] = [:]
+    var isCursorMode: Bool { tracks.values.contains { $0.mode == .cursor } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -331,14 +341,14 @@ final class KeyGrid: UIView {
         let unit = bounds.width / 10
         if visible {
             var x: CGFloat = 0
-            for k in keys { k.frame = CGRect(x: x, y: -rowHeight, width: k.spec.units * unit, height: rowHeight); k.alpha = 0; addSubview(k); x += k.spec.units * unit }
+            for k in keys { k.frame = CGRect(x: x, y: -rowH, width: k.spec.units * unit, height: rowH); k.alpha = 0; addSubview(k); x += k.spec.units * unit }
             rows.insert((0, keys), at: 0)
             let go = { self.applyFrames(); keys.forEach { $0.alpha = 1 } }
             animated ? UIView.animate(withDuration: 0.22, delay: 0, options: .curveEaseOut, animations: go) : go()
         } else {
             guard let first = rows.first else { return }
             rows.removeFirst()
-            let go = { self.applyFrames(); first.keys.forEach { $0.alpha = 0; $0.frame = $0.frame.offsetBy(dx: 0, dy: -self.rowHeight) } }
+            let go = { self.applyFrames(); first.keys.forEach { $0.alpha = 0; $0.frame = $0.frame.offsetBy(dx: 0, dy: -self.rowH) } }
             if animated { UIView.animate(withDuration: 0.22, delay: 0, options: .curveEaseOut, animations: go) { _ in first.keys.forEach { $0.removeFromSuperview() } } }
             else { go(); first.keys.forEach { $0.removeFromSuperview() } }
         }
@@ -351,7 +361,7 @@ final class KeyGrid: UIView {
         for (r, row) in rows.enumerated() {
             var x = row.indent * unit
             for key in row.keys {
-                key.frame = CGRect(x: x, y: CGFloat(r) * rowHeight, width: key.spec.units * unit, height: rowHeight)
+                key.frame = CGRect(x: x, y: CGFloat(r) * rowH, width: key.spec.units * unit, height: rowH)
                 x += key.spec.units * unit
             }
         }
@@ -360,8 +370,8 @@ final class KeyGrid: UIView {
     /// Hit test like the stock keyboard: pick the row by y, then the key by x. The first and last key in a
     /// row own everything out to the screen edge, and touches just above/below the grid snap to the nearest row.
     private func keyAt(_ p: CGPoint) -> KeyView? {
-        guard !rows.isEmpty, rowHeight > 0 else { return nil }
-        let r = min(max(Int(p.y / rowHeight), 0), rows.count - 1)
+        guard !rows.isEmpty, rowH > 0 else { return nil }
+        let r = min(max(Int(p.y / rowH), 0), rows.count - 1)
         let keys = rows[r].keys
         guard let first = keys.first, let last = keys.last else { return nil }
         if p.x <= first.frame.minX { return first }
@@ -384,7 +394,7 @@ final class KeyGrid: UIView {
 
     /// Converts a grid point to the decoder's unit space (qwerty row 0 at y 0..1, x in key widths).
     func unitPoint(_ p: CGPoint) -> CGPoint {
-        CGPoint(x: p.x / (bounds.width / 10), y: p.y / rowHeight - CGFloat(letterRowOffset))
+        CGPoint(x: p.x / (bounds.width / 10), y: p.y / rowH - CGFloat(letterRowOffset))
     }
 
     private func overlayRect(of key: KeyView) -> CGRect {
@@ -394,15 +404,25 @@ final class KeyGrid: UIView {
 
     // MARK: Touches
 
+    // The system's touch callbacks only unpack the touch; the decisions live in touchDown/Moved/Up/Cancelled so tests can
+    // drive the same code with made-up fingers.
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         for t in touches {
-            let p = t.location(in: self)
-            Diag.bump("began")
             let late = Int((ProcessInfo.processInfo.systemUptime - t.timestamp) * 1000)
             if late > 50 { Diag.bump("lag50") }; if late > 150 { Diag.bump("lag150") }; Diag.max("lagMaxMs", late)
+            touchDown(t, at: t.location(in: self), time: t.timestamp, event: event, late: late)
+        }
+    }
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { for t in touches { touchMoved(t, to: t.location(in: self), time: t.timestamp) } }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { for t in touches { touchUp(t, time: t.timestamp) } }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { for t in touches { touchCancelled(t) } }
+
+    func touchDown(_ t: AnyHashable, at p: CGPoint, time: TimeInterval, event: UIEvent?, late: Int = 0) {
+        do {
+            Diag.bump("began")
             // Rollover: when the next finger comes down before the last one lifted, the earlier key is typed now, as the stock
             // keyboard does. Waiting for the lift typed fast two-thumb letters in the order the fingers left, not arrived.
-            for (other, tr) in tracks where other !== t && tr.mode == .pressed {
+            for (other, tr) in tracks where other != t && tr.mode == .pressed {
                 switch tr.key.spec.kind {
                 case .char, .space, .returnKey, .tab, .shift:
                     tr.longPress?.cancel(); tr.key.pressed = false; popup.dismiss()
@@ -411,13 +431,13 @@ final class KeyGrid: UIView {
                 }
             }
             layoutIfNeeded()        // typing the earlier key can change the page; the new key is found on the keys now showing
-            guard var key = keyAt(p) else { Diag.log("began nokey"); continue }
+            guard var key = keyAt(p) else { Diag.log("began nokey"); return }
             if let (nb, nearness) = ambiguousNeighbour(of: key, at: p), delegate?.gridPrefersNeighbour(touched: key.text, neighbour: nb.text, nearness: nearness) == true {
                 Diag.bump("ctxPick"); Diag.log("context \(key.text)->\(nb.text)"); key = nb
             }
             Diag.log("down \(key.text.isEmpty ? "\(key.spec.kind)" : key.text) late=\(late)ms")
-            if case .char = key.spec.kind { Diag.offset(dx: (p.x - key.frame.midX) / max(key.frame.width, 1), dy: (p.y - key.frame.midY) / max(rowHeight, 1)) }
-            let track = Track(key: key, at: p, time: t.timestamp); tracks[t] = track
+            if case .char = key.spec.kind { Diag.offset(dx: (p.x - key.frame.midX) / max(key.frame.width, 1), dy: (p.y - key.frame.midY) / max(rowH, 1)) }
+            let track = Track(key: key, at: p, time: time); tracks[t] = track
             key.pressed = true
             delegate?.gridTick()
             switch key.spec.kind {
@@ -465,10 +485,9 @@ final class KeyGrid: UIView {
         }
     }
 
-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for t in touches {
-            guard let track = tracks[t] else { continue }
-            let p = t.location(in: self)
+    func touchMoved(_ t: AnyHashable, to p: CGPoint, time: TimeInterval) {
+        do {
+            guard let track = tracks[t] else { return }
             track.path.append(p)
             switch track.mode {
             case .pressed:
@@ -487,7 +506,7 @@ final class KeyGrid: UIView {
                     }
                 case .space:
                     // Lazy on purpose: a quick tap that drifts sideways must still type a space. Cursor mode needs a real drag after a pause.
-                    if abs(p.x - track.start.x) > 30, t.timestamp - track.t0 > 0.22 { track.longPress?.cancel(); beginCursor(track, at: p.x, time: t.timestamp) }
+                    if abs(p.x - track.start.x) > 30, time - track.t0 > 0.22 { track.longPress?.cancel(); beginCursor(track, at: p.x, time: time) }
                 case .delete:
                     if p.x < track.start.x - 28 { track.repeater?.cancel(); track.mode = .deleteSwipe; track.deleteAnchor = p.x }
                 default: break
@@ -496,8 +515,9 @@ final class KeyGrid: UIView {
             case .alternates: alternates.select(atX: (overlay != nil ? convert(p, to: overlay) : p).x, dark: dark)
             case .cursor:
                 // Like a trackpad: slow movement is precise (one character per 9 points), a quick flick travels further.
-                let dx = p.x - track.cursorAnchor, dt = max(t.timestamp - track.lastMove, 0.004)
-                track.cursorAnchor = p.x; track.lastMove = t.timestamp
+                // A finger that rested and then moved reports the whole rest as one gap; count at most two frames of it.
+                let dx = p.x - track.cursorAnchor, dt = min(max(time - track.lastMove, 0.004), 0.034)
+                track.cursorAnchor = p.x; track.lastMove = time
                 let speed = abs(dx) / CGFloat(dt)
                 let gain = speed < 160 ? 1 : min(1 + (speed - 160) / 260, 3.2)
                 track.cursorCarry += dx * gain
@@ -517,18 +537,18 @@ final class KeyGrid: UIView {
         }
     }
 
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for t in touches {
-            guard let track = tracks.removeValue(forKey: t) else { continue }
+    func touchUp(_ t: AnyHashable, time: TimeInterval) {
+        do {
+            guard let track = tracks.removeValue(forKey: t) else { return }
             Diag.bump("ended")
             track.longPress?.cancel(); track.repeater?.cancel()
             track.key.pressed = false
             // A quick, straight, long vertical stroke anywhere on the keys moves the number row instead of typing.
             if track.mode == .pressed || track.mode == .swipe, let last = track.path.last {
                 let dx = last.x - track.start.x, dy = last.y - track.start.y
-                if abs(dy) >= 56, abs(dx) <= abs(dy) * 0.4, t.timestamp - track.t0 < 0.45, track.key.spec.kind != .delete {
+                if abs(dy) >= 56, abs(dx) <= abs(dy) * 0.4, time - track.t0 < 0.45, track.key.spec.kind != .delete {
                     popup.dismiss(); endTrail(); Diag.log("vswipe \(dy > 0 ? "down" : "up") dy=\(Int(dy))")
-                    delegate?.gridVerticalSwipe(down: dy > 0); continue
+                    delegate?.gridVerticalSwipe(down: dy > 0); return
                 }
             }
             switch track.mode {
@@ -571,9 +591,9 @@ final class KeyGrid: UIView {
         delegate?.gridCursorMode(active: false)
     }
 
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for t in touches {
-            guard let track = tracks.removeValue(forKey: t) else { continue }
+    func touchCancelled(_ t: AnyHashable) {
+        do {
+            guard let track = tracks.removeValue(forKey: t) else { return }
             Diag.bump("cancelled")
             Diag.log("CANCELLED \(track.key.text)")
             track.longPress?.cancel(); track.repeater?.cancel(); track.key.pressed = false; track.hover?.pressed = false

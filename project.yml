@@ -7,8 +7,8 @@ settings:
   base:
     DEVELOPMENT_TEAM: 8ZVSPZYSVF
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.0.0"
-    CURRENT_PROJECT_VERSION: "70"
+    MARKETING_VERSION: "1.0.1"
+    CURRENT_PROJECT_VERSION: "71"
     TARGETED_DEVICE_FAMILY: "1"
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
 packages:
@@ -52,6 +52,22 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         # StoreKitTest's own header carries a deprecation warning that the project-wide warnings-as-errors would turn into a failure.
         SWIFT_TREAT_WARNINGS_AS_ERRORS: NO
+  # The keyboard's own code compiled into a test bundle with a fake text field, so typing, touches, pages and the
+  # space-bar cursor are tested without the system keyboard host.
+  KeyStoneKeyboardTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Keyboard
+        excludes: ["Info.plist", "*.entitlements"]
+      - KeyboardTests
+    dependencies:
+      - package: KeyStoneCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.wemiller.keystone.keyboardtests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
   KeyStoneKeyboard:
     type: app-extension
     platform: iOS
@@ -81,6 +97,12 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.wemiller.keystone.keyboard
         TARGETED_DEVICE_FAMILY: "1"
 schemes:
+  KeyStoneKeyboardTests:
+    build:
+      targets: { KeyStoneKeyboardTests: [test] }
+    test:
+      targets: [KeyStoneKeyboardTests]
+      gatherCoverageData: true
   KeyStone:
     build:
       targets: { KeyStone: all, KeyStoneKeyboard: all }
