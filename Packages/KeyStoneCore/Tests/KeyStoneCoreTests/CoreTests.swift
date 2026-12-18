@@ -433,16 +433,49 @@ private func realEmoji() throws -> EmojiIndex {
         // "fir" is a word. Typed with the middle tap on the border of i and o, "for" is what was meant.
         var taps = centre("fir"); taps[1].x = 8.48
         #expect(e.suggest(for: "fir", emojiSwaps: false, touches: taps).autocorrect == "for")
-        // The same letters with every tap in the middle of its key are left alone.
-        #expect(e.suggest(for: "fir", emojiSwaps: false, touches: centre("fir")).autocorrect == nil)
         // Without tap positions nothing changes for known words.
         #expect(e.suggest(for: "fir", emojiSwaps: false).autocorrect == nil)
     }
+    @Test func aTapSquareOnTheNextKeyIsStillReadAsTheCommonWord() {
+        let e = engine()
+        // "for" is about 1,600 times more common than "fir": a finger that landed in the middle of i meant o.
+        #expect(e.suggest(for: "fir", emojiSwaps: false, touches: centre("fir")).autocorrect == "for")
+        // Pairs that are both everyday words are left alone when the taps are square on their keys.
+        for w in ["then", "them", "of", "if", "on", "in", "out", "our", "this", "thus", "form", "from", "hi", "ok"] {
+            #expect(e.suggest(for: w, emojiSwaps: false, touches: centre(w)).autocorrect == nil, "\(w)")
+        }
+        // Even when the other word is the one that usually follows.
+        for (prev, w) in [("is", "on"), ("to", "ad"), ("the", "gas"), ("and", "thus"), ("the", "pill"), ("my", "id")] {
+            #expect(e.suggest(for: w, emojiSwaps: false, after: prev, touches: centre(w)).autocorrect == nil, "\(prev) \(w)")
+        }
+    }
+    @Test func thePreviousWordDecidesBetweenTwoRealWords() {
+        let e = engine()
+        // "ny" is in the word list (an abbreviation). After "in" or at the start of a sentence, "my" was meant.
+        #expect(e.suggest(for: "ny", emojiSwaps: false, after: "in", touches: centre("ny")).autocorrect == "my")
+        #expect(e.suggest(for: "Ny", emojiSwaps: false, touches: centre("ny")).autocorrect == "My")
+        #expect(e.suggest(for: "fir", emojiSwaps: false, after: "waiting", touches: centre("fir")).autocorrect == "for")
+    }
+    @Test func aSquareSlipPicksTheWordWithTheNeighbouringLetter() {
+        let e = engine()
+        // One finger on the key beside the right one. The fix is the word with that neighbour, not a shorter or longer word.
+        for (typed, meant) in [("hamd", "hand"), ("snd", "and"), ("dor", "for"), ("thid", "this"), ("bew", "new"), ("tge", "the"), ("wirh", "with")] {
+            #expect(e.suggest(for: typed, emojiSwaps: false, touches: centre(typed)).autocorrect == meant, "\(typed)")
+        }
+    }
     @Test func aWordTheUserTypesIsNotSecondGuessed() {
         let e = engine()
-        e.user.learn("fir"); e.user.learn("fir")
         var taps = centre("fir"); taps[1].x = 8.48
+        // A slip that went unfixed once or twice was learned by accident: it is still fixed.
+        e.user.learn("fir"); e.user.learn("fir")
+        #expect(e.suggest(for: "fir", emojiSwaps: false, touches: taps).autocorrect == "for")
+        // A word the user keeps writing, about as often as the common one, is theirs.
+        e.user.learn("fir"); e.user.learn("fir")
         #expect(e.suggest(for: "fir", emojiSwaps: false, touches: taps).autocorrect == nil)
+        // And undoing the fix once settles it for good.
+        let f = engine()
+        f.user.reject(typed: "fir", replacement: "for")
+        #expect(f.suggest(for: "fir", emojiSwaps: false, touches: centre("fir")).autocorrect == nil)
     }
     @Test func missedSpacesArePutBack() {
         let e = engine()

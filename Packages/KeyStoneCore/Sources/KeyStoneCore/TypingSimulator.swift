@@ -11,6 +11,8 @@ public struct TypingSimulator {
         public var sigmaX = 0.26, sigmaY = 0.20
         /// How far below the key's centre fingers land on average, in row heights.
         public var biasY = 0.0
+        /// How often a finger goes for the key beside the one it wanted and lands squarely on it (a slip, not a near miss).
+        public var slip = 0.0
         public var neighbourPick = true
         public var autocorrect = true
         public var seed: UInt64 = 42
@@ -97,7 +99,11 @@ public struct TypingSimulator {
             }
             for (n, word) in sentence.enumerated() {
                 for ch in word {
-                    guard let c = KeyGeometry.centers[ch] else { continue }
+                    guard var c = KeyGeometry.centers[ch] else { continue }
+                    if config.slip > 0, rng.unit() < config.slip, case .letter(_, let row, let i) = Self.key(at: TouchPoint(x: c.x, y: c.y)) {
+                        let letters = Array(KeyGeometry.rows[row].letters), j = rng.unit() < 0.5 ? i - 1 : i + 1
+                        if letters.indices.contains(j), let n = KeyGeometry.centers[letters[j]] { c = n }
+                    }
                     tap(TouchPoint(x: c.x + rng.normal() * config.sigmaX, y: c.y + config.biasY + rng.normal() * config.sigmaY))
                 }
                 if n < sentence.count - 1 { tap(TouchPoint(x: 5.1 + rng.normal() * config.sigmaX * 2, y: 3.5 + config.biasY + rng.normal() * config.sigmaY)) }

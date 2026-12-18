@@ -31,7 +31,27 @@ public final class SuggestionEngine: @unchecked Sendable {
         public var rareWordRatio: Double = 50       // 0 = off; otherwise how many times more common the other word must be
         /// How far the taps may be from the common word's letters, and how much further for each tenfold it is more common.
         public var rareWordMaxCost: Double = 0.6
-        public var rareCostPerDecade: Double = 0.08
+        /// How much further the taps may be from the common word for each ten times more lopsided the pair is. At about 1500
+        /// times ("fir" and "for") a tap square on the neighbouring key is still read as the common word.
+        public var rareCostPerDecade: Double = 0.28
+        public var rareCostCeiling: Double = 1.1
+        public var squareTapRatio: Double = 500
+        /// A common word that usually follows the previous word counts this many times more common ("in ny" reads "in my").
+        public var contextLift: Double = 30
+        /// What a tap square on the neighbouring key costs to read as the key beside it (a tap on the border costs 0.35).
+        public var squareSlipCost: Double = 0.7
+        /// How much a word's commonness counts against how far the taps are from it.
+        public var frequencyWeight: Double = 0.26
+        /// What a word earns for being the typed letters plus exactly one more.
+        public var droppedLetterBonus: Double = 0.4
+        /// What it costs to drop a typed letter that is neither a double press nor beside the letters around it.
+        public var strayLetterCost: Double = 1.1
+        /// What a word pays for starting with the key beside the first tap, when the taps are known.
+        public var firstLetterPenalty: Double = 0.2
+        /// The word list is counted from web pages and books, which under-use the words people type to each other.
+        public var personalLift: Double = 6
+        /// Two-letter entries that are abbreviations or fragments, not words people type ("ny", "ne"), count this much rarer.
+        public var fragmentPenalty: Double = 30
         public var rareSameLength = true
         /// Correct unknown two-letter words too ("tk" to "to") when the taps are known.
         public var twoLetter = true
@@ -190,13 +210,22 @@ public final class SuggestionEngine: @unchecked Sendable {
             auto = casedTwo
             slots = [Suggestion(token, .typed), Suggestion(casedTwo, .correction)]
             if let n = comps.first { slots.append(Suggestion(display(n.word, like: token), .word)) }
-        } else if known, tuning.rareWordRatio > 0, let touches, token.count >= 2, proper[lower] == nil, user.count(lower) == 0,
-                  let mine = lexicon.frequency(of: lower),
+        } else if known, tuning.rareWordRatio > 0, let touches, token.count >= 2, proper[lower] == nil,
+                  let listed = lexicon.frequency(of: lower),
                   let (c, cost) = correctionWithCost(for: lower, follows: Set(follows), touches: touches, sameLength: tuning.rareSameLength),
                   let theirs = lexicon.frequency(of: c), !user.isRejected(typed: lower, replacement: c),
-                  case let ratio = theirs * (follows.contains(c) ? 8 : 1) / mine, ratio >= tuning.rareWordRatio,
+                  // A slip that went unfixed is learned like any word, so a few uses do not prove the rare word was meant:
+                  // it has to be a word the user writes about as often as the common one.
+                  !(user.count(lower) >= 3 && user.count(lower) * 4 >= user.count(c)),
+                  case let mine = listed / (Self.isFragment(lower) ? tuning.fragmentPenalty : 1),
+                  // The sentence so far: the common word usually follows the previous word and the typed one does not.
+                  case let lift = follows.contains(c) && !follows.contains(lower) ? tuning.contextLift : 1,
+                  case let ratio = theirs * lift / mine, ratio >= tuning.rareWordRatio,
+                  // Taps square on their keys spell an everyday word on purpose ("on", "thus", "gas"): only a word that is hardly
+                  // ever typed gives way then, whatever came before it.
+                  cost <= tuning.rareWordMaxCost || theirs / mine >= tuning.squareTapRatio,
                   // The more lopsided the two words are, the less the taps have to point at the common one.
-                  cost <= min(tuning.rareWordMaxCost + tuning.rareCostPerDecade * log10(ratio / tuning.rareWordRatio), 1.0) {
+                  cost <= min(tuning.rareWordMaxCost + tuning.rareCostPerDecade * log10(ratio / tuning.rareWordRatio), tuning.rareCostCeiling) {
             let cased = display(c, like: token)
             auto = cased
             slots = [Suggestion(token, .typed), Suggestion(cased, .correction)]
@@ -210,6 +239,12 @@ public final class SuggestionEngine: @unchecked Sendable {
         }
         return SuggestionResult(slots: slots, autocorrect: auto)
     }
+
+    /// Two-letter words people really type. Every other two-letter entry in the word list is an abbreviation or a fragment.
+    static let twoLetterWords: Set<String> = ["of", "to", "in", "is", "it", "as", "be", "by", "on", "he", "or", "at", "an", "we", "if", "so",
+        "no", "do", "my", "up", "me", "us", "go", "am", "oh", "ok", "hi", "ha", "ah", "yo", "tv", "id", "pm", "ad", "ex", "uh", "um", "eh", "ya", "mr", "ms", "dr", "vs"]
+    static let personalWords: Set<String> = ["i", "me", "my", "you", "your", "we", "us", "our", "am"]
+    static func isFragment(_ lower: String) -> Bool { lower.count == 2 && !twoLetterWords.contains(lower) }
 
     /// A word's frequency raised by how often the user has typed it.
     static func boosted(_ frequency: Double, uses: Int) -> Double {
@@ -264,6 +299,8 @@ public final class SuggestionEngine: @unchecked Sendable {
         let swapped: UInt8? = t.count >= 2 && t[1] != 39 && !firsts.contains(t[1]) ? t[1] : nil
         if let swapped { firsts.append(swapped) }
         var best: (word: String, score: Double, cost: Double)?
+        let slope = (tuning.squareSlipCost - 0.35) / 0.5, fw = tuning.frequencyWeight, drop = tuning.droppedLetterBonus
+        let stray = tuning.strayLetterCost, firstPenalty = touches != nil ? tuning.firstLetterPenalty : 0.5, personal = tuning.personalLift
         var scratch = [Double](repeating: 0, count: 3 * 40)
         for f in firsts {
             for idx in lexicon.entriesWith(firstLetter: f) {
@@ -271,11 +308,11 @@ public final class SuggestionEngine: @unchecked Sendable {
                 let w = Array(e.word.utf8)
                 if abs(w.count - t.count) > (sameLength ? 0 : 2) || e.word == typed { continue }
                 if f == swapped, !(w.count >= 2 && w[1] == first) { continue }      // only real first-two-letter swaps
-                guard let cost = Self.editCost(t, w, limit: 1.75, scratch: &scratch, touches: touches) else { continue }
-                var score = cost * 2.2 - log(Self.boosted(e.frequency, uses: user.counts[e.word] ?? 0)) * 0.15
+                guard let cost = Self.editCost(t, w, limit: 1.75, scratch: &scratch, touches: touches, slope: slope, stray: stray) else { continue }
+                var score = cost * 2.2 - log(Self.boosted(e.frequency, uses: user.counts[e.word] ?? 0) * (Self.personalWords.contains(e.word) ? personal : 1)) * fw
                 if w.last == t.last { score -= 0.35 }
-                if w.count == t.count + 1, Self.isSubsequence(t, w) { score -= 0.8 }        // exactly one letter missing: a dropped key press
-                if f != first, f != swapped { score += 0.5 }
+                if w.count == t.count + 1, Self.isSubsequence(t, w) { score -= drop }        // exactly one letter missing: a dropped key press
+                if f != first, f != swapped { score += firstPenalty }
                 if follows.contains(e.word) { score -= 0.4 }                                // it usually follows the previous word
                 if best == nil || score < best!.score { best = (e.word, score, cost) }
             }
@@ -286,11 +323,11 @@ public final class SuggestionEngine: @unchecked Sendable {
             let w = Array(word.utf8)
             guard let wf = w.first, firsts.contains(wf), abs(w.count - t.count) <= 2, w.allSatisfy({ ($0 >= 97 && $0 <= 122) || $0 == 39 }) else { continue }
             if wf == swapped, !(w.count >= 2 && w[1] == first) { continue }
-            guard let cost = Self.editCost(t, w, limit: 1.75, scratch: &scratch, touches: touches), !lexicon.contains(word) else { continue }
-            var score = cost * 2.2 - log(Self.boosted(0, uses: uses)) * 0.15
+            guard let cost = Self.editCost(t, w, limit: 1.75, scratch: &scratch, touches: touches, slope: slope, stray: stray), !lexicon.contains(word) else { continue }
+            var score = cost * 2.2 - log(Self.boosted(0, uses: uses)) * fw
             if w.last == t.last { score -= 0.35 }
-            if w.count == t.count + 1, Self.isSubsequence(t, w) { score -= 0.8 }
-            if wf != first, wf != swapped { score += 0.5 }
+            if w.count == t.count + 1, Self.isSubsequence(t, w) { score -= drop }
+            if wf != first, wf != swapped { score += firstPenalty }
             if follows.contains(word) { score -= 0.4 }
             if best == nil || score < best!.score { best = (word, score, cost) }
         }
@@ -299,7 +336,7 @@ public final class SuggestionEngine: @unchecked Sendable {
             for L in UInt8(97)...UInt8(122) {
                 let cand = String(UnicodeScalar(L)) + typed
                 guard let f = lexicon.frequency(of: cand) else { continue }
-                let score = 0.7 * 2.2 - log(f) * 0.15 - 0.8 - (cand.utf8.last == t.last ? 0.35 : 0)
+                let score = 0.7 * 2.2 - log(f) * fw - drop - (cand.utf8.last == t.last ? 0.35 : 0)
                 if best == nil || score < best!.score { best = (cand, score, 0.7) }
             }
         }
@@ -334,34 +371,38 @@ public final class SuggestionEngine: @unchecked Sendable {
     }()
     /// What it costs to read the tap at `touch` as the letter `b`. A tap on the border between two keys could be either (cheap);
     /// a tap in the middle of a key was almost certainly meant for that key (as dear as any other wrong letter).
-    static func touchCost(_ touch: TouchPoint, _ b: UInt8) -> Double {
+    static func touchCost(_ touch: TouchPoint, _ b: UInt8, slope: Double = 1.3) -> Double {
         guard b < 128 else { return 1.15 }
         let c = centerTable[Int(b)]
         guard c.x >= 0 else { return 1.15 }
         let d = hypot(touch.x - c.x, (touch.y - c.y) * 1.2)       // rows are taller than keys are wide
-        return min(max(0.35 + 1.3 * (d - 0.5), 0.3), 1.15)
+        return min(max(0.35 + slope * (d - 0.5), 0.3), 1.15)
     }
 
     /// Weighted Damerau-Levenshtein over ASCII bytes with an early exit. Scratch rows are reused across calls.
-    static func editCost(_ a: [UInt8], _ b: [UInt8], limit: Double, scratch: inout [Double], touches: [TouchPoint]? = nil) -> Double? {
+    static func editCost(_ a: [UInt8], _ b: [UInt8], limit: Double, scratch: inout [Double], touches: [TouchPoint]? = nil, slope: Double = 1.3, stray: Double = 0.85) -> Double? {
         let n = a.count, m = b.count, w = m + 1
         if scratch.count < 3 * w { scratch = [Double](repeating: 0, count: 3 * w) }
         return scratch.withUnsafeMutableBufferPointer { buf -> Double? in
             var prev2 = 0, prev = w, cur = 2 * w
             // A letter the dictionary word has but the typed text lacks is the usual shape of a key press that never arrived, so
             // restoring it is cheaper than removing a letter that was typed.
-            func indel(_ c: UInt8) -> Double { c == 39 ? 0.25 : 0.85 }
             func restore(_ c: UInt8) -> Double { c == 39 ? 0.25 : 0.7 }
             buf[prev] = 0
             for j in 1...m { buf[prev + j] = buf[prev + j - 1] + restore(b[j - 1]) }
             for i in 1...n {
-                buf[cur] = buf[prev] + indel(a[i - 1])
+                // An extra letter is usually a second press of the same key or a brush of the key beside the one before or after it.
+                // A letter that is neither was meant, so dropping it costs more.
+                let ai0 = a[i - 1]
+                func beside(_ k: Int) -> Bool { a.indices.contains(k) && (a[k] == ai0 || (ai0 < 128 && a[k] < 128 && adjTable[Int(ai0) * 128 + Int(a[k])])) }
+                let extra = ai0 == 39 ? 0.25 : (beside(i - 2) || beside(i) ? 0.85 : stray)
+                buf[cur] = buf[prev] + extra
                 var rowMin = buf[cur]
                 let ai = a[i - 1]
                 for j in 1...m {
                     let bj = b[j - 1]
-                    let sub: Double = ai == bj ? 0 : (touches != nil ? touchCost(touches![i - 1], bj) : (ai < 128 && bj < 128 && adjTable[Int(ai) * 128 + Int(bj)] ? 0.95 : 1.15))
-                    var v = min(buf[prev + j - 1] + sub, buf[prev + j] + indel(ai), buf[cur + j - 1] + restore(bj))
+                    let sub: Double = ai == bj ? 0 : (touches != nil ? touchCost(touches![i - 1], bj, slope: slope) : (ai < 128 && bj < 128 && adjTable[Int(ai) * 128 + Int(bj)] ? 0.95 : 1.15))
+                    var v = min(buf[prev + j - 1] + sub, buf[prev + j] + extra, buf[cur + j - 1] + restore(bj))
                     if i > 1, j > 1, ai == b[j - 2], a[i - 2] == bj { v = min(v, buf[prev2 + j - 2] + 0.55) }
                     buf[cur + j] = v
                     if v < rowMin { rowMin = v }

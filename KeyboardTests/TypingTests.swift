@@ -47,8 +47,17 @@ final class TypingTests: KeyboardTestCase {
         XCTAssertEqual(text, "teh x")
     }
     func testKnownWordsAreLeftAlone() {
-        type("the fir tree ")
-        XCTAssertEqual(text, "the fir tree ")
+        type("then on this form thus ")
+        XCTAssertEqual(text, "then on this form thus ")
+    }
+    /// "for" is so much more common than "fir" that a finger square on i still meant o; "ny" after "in" is "my".
+    func testASquareSlipOntoARareWordIsFixed() {
+        type("waiting fir it in ny ")
+        XCTAssertEqual(text, "waiting for it in my ")
+    }
+    func testASquareSlipPicksTheNeighbouringLetter() {
+        type("hamd snd dor ")
+        XCTAssertEqual(text, "hand and for ")
     }
     /// The same letters as "fir", but the middle tap lands on the border of i and o: "for" was meant.
     func testATapOnTheBorderIsReadAsTheCommonWord() {
