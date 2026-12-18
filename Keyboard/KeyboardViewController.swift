@@ -486,6 +486,18 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.24, execute: w)   // only when typing pauses, never between fast keystrokes
     }
     private var pendingToken = ""
+    // Where the finger landed for each letter of the word being typed. Autocorrect reads a tap near the border of two keys as
+    // either letter; a tap in the middle of a key is trusted. Only kept while the word is typed straight through.
+    private var trail: [TouchPoint] = []
+    private var trailToken = ""
+    private func noteTap(before token: String, typed: String) {
+        if token.isEmpty { trail = []; trailToken = "" }
+        guard token == trailToken else { trail = []; trailToken = "\u{0}"; return }      // edited some other way: stop trusting it
+        let p = page == .letters ? grid.tapPoint : nil
+        trail.append(p.map { TouchPoint(x: Double($0.x), y: Double($0.y)) } ?? TouchPoint(x: -9, y: -9))
+        trailToken = token + typed
+    }
+    private func touches(for token: String) -> [TouchPoint]? { token == trailToken && trail.count == token.count ? trail : nil }
     /// The user asked for the tools instead of next-word predictions; holds until they type another word.
     private var toolsPinned = false
 
@@ -511,11 +523,11 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         toolsPinned = false
         guard let engine else { bar.showTools(); return }
         // The lookup runs off the main thread so a tap is never kept waiting; only the newest result is shown.
-        let gen = suggestGen, swaps = settings.emojiSwaps, prev = previousWord(before: token)
+        let gen = suggestGen, swaps = settings.emojiSwaps, prev = previousWord(before: token), taps = touches(for: token)
         let noCorrect = proxy.autocorrectionType == .no || !settings.autocorrect
         suggestQueue.async { [weak self] in
             guard let self else { return }
-            self.engineLock.lock(); var r = engine.suggest(for: token, emojiSwaps: swaps, after: prev); self.engineLock.unlock()
+            self.engineLock.lock(); var r = engine.suggest(for: token, emojiSwaps: swaps, after: prev, touches: taps); self.engineLock.unlock()
             if noCorrect { r.autocorrect = nil }
             DispatchQueue.main.async { [weak self] in
                 guard let self, gen == self.suggestGen else { return }
@@ -645,13 +657,18 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         guard settings.autocorrect, typingAllowed, !tokenEdited, let engine else { return false }
         let token = currentToken()
         guard !token.isEmpty, !token.hasPrefix(":") else { return false }
-        let corrected = pendingToken == token ? pendingResult.autocorrect : { engineLock.lock(); defer { engineLock.unlock() }; return engine.suggest(for: token, emojiSwaps: false, after: previousWord(before: token)).autocorrect }()
+        let corrected = pendingToken == token ? pendingResult.autocorrect : { engineLock.lock(); defer { engineLock.unlock() }; return engine.suggest(for: token, emojiSwaps: false, after: previousWord(before: token), touches: touches(for: token)).autocorrect }()
         guard let corrected else { return false }
         Diag.log("autocorrect \(token.count)ch -> \(corrected.count)ch")
         let before = textBefore(token)
         replaceBeforeCursor(token, with: corrected + terminator)
-        engineLock.lock(); engine.user.accept(typed: token, replacement: corrected); engineLock.unlock()
-        observe(corrected, before: before)
+        if corrected.contains(" ") {            // a missed space put back: two words, each learned on its own
+            var lead = before
+            for w in corrected.split(separator: " ") { observe(String(w), before: lead); lead += w + " " }
+        } else {
+            engineLock.lock(); engine.user.accept(typed: token, replacement: corrected); engineLock.unlock()
+            observe(corrected, before: before)
+        }
         lastAutocorrect = (token, corrected, terminator)
         return true
     }
@@ -670,6 +687,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         swipeAlternatives = nil
         if !(s.count == 1 && (s.first!.isLetter || s == "'" || s == "’")) { tokenEdited = false }
         let isLetter = s.count == 1 && (s.first!.isLetter || s == "'" || s == "’")
+        if isLetter { noteTap(before: currentToken(), typed: s) }
         if !isLetter, ".,!?;:".contains(s), applyAutocorrect(terminator: s) {
             // corrected word + punctuation inserted together
         } else if page == .developer, s.count == 1, let ch = s.first {
@@ -687,11 +705,18 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
             scoreTyped()
         }
         if shift == .once { shift = .off; autoShifted = false; applyShiftToKeys() }
+        // As on the stock keyboard, an apostrophe typed from the numbers page goes straight back to the letters ("don't").
+        if (s == "'" || s == "’"), autoReturnsToLetters { backToLetters() }
         refreshState()
     }
+    /// The numbers and symbols pages are a detour: a space or return after punctuation, or an apostrophe, returns to the letters.
+    /// Fields that asked for numbers and punctuation stay where they are.
+    private var autoReturnsToLetters: Bool { (page == .numbers || page == .symbols) && sink == nil && fieldType != .numbersAndPunctuation && !isNumericPad }
+    private func backToLetters() { page = .letters; shift = .off; rebuildKeys(animated: false); updateAutoShift() }
 
     private func handleSpace() {
         if let sink { sink.sinkType(" "); return }
+        defer { if autoReturnsToLetters { backToLetters() } }
         swipeAlternatives = nil
         defer { tokenEdited = false }
         let before = ctxBefore()
@@ -713,6 +738,7 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         _ = applyAutocorrect(terminator: "\n")
         if lastAutocorrect?.terminator != "\n" { learnCurrentToken(); insert("\n") }
         lastAutocorrect = nil
+        if autoReturnsToLetters { backToLetters() }
         refreshState()
     }
 
@@ -834,6 +860,8 @@ final class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         if !removed.isEmpty { history.record(EditOp(removed: removed)) }
         refreshState()
     }
+    private let cursorImpact = UIImpactFeedbackGenerator(style: .medium)
+    func gridCursorMode(active: Bool) { if active, settings.haptics { cursorImpact.impactOccurred() } }
     func gridMoveCursor(by n: Int) { moveCursor( n); lastAutocorrect = nil; swipeAlternatives = nil; scheduleSuggestions() }
 
     func gridSwipe(unitPath: [CGPoint]) {

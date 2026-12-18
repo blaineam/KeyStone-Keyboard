@@ -418,3 +418,54 @@ private func realEmoji() throws -> EmojiIndex {
         #expect(!ProGrants.load(own: false, suite: nil, fallbackOwn: true, fallbackSuite: false).own)   // a stored answer beats the cache
     }
 }
+
+/// The typing model measured with simulated taps (see TypingSimulator), so a change that makes typing worse fails here.
+@Suite struct TypingModelTests {
+    static let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Keyboard/Resources")
+    static let lexicon = Lexicon(tsv: try! String(contentsOf: resources.appendingPathComponent("en.lex.txt"), encoding: .utf8))
+    static let next = NextWords(data: try! Data(contentsOf: resources.appendingPathComponent("next.en.txt")))
+    func engine() -> SuggestionEngine { SuggestionEngine(lexicon: Self.lexicon, nextWords: Self.next) }
+    func centre(_ word: String) -> [TouchPoint] { word.map { let c = KeyGeometry.centers[$0]!; return TouchPoint(x: c.x, y: c.y) } }
+
+    @Test func aTapOnTheBorderCanBeEitherLetter() {
+        let e = engine()
+        // "fir" is a word. Typed with the middle tap on the border of i and o, "for" is what was meant.
+        var taps = centre("fir"); taps[1].x = 8.48
+        #expect(e.suggest(for: "fir", emojiSwaps: false, touches: taps).autocorrect == "for")
+        // The same letters with every tap in the middle of its key are left alone.
+        #expect(e.suggest(for: "fir", emojiSwaps: false, touches: centre("fir")).autocorrect == nil)
+        // Without tap positions nothing changes for known words.
+        #expect(e.suggest(for: "fir", emojiSwaps: false).autocorrect == nil)
+    }
+    @Test func aWordTheUserTypesIsNotSecondGuessed() {
+        let e = engine()
+        e.user.learn("fir"); e.user.learn("fir")
+        var taps = centre("fir"); taps[1].x = 8.48
+        #expect(e.suggest(for: "fir", emojiSwaps: false, touches: taps).autocorrect == nil)
+    }
+    @Test func missedSpacesArePutBack() {
+        let e = engine()
+        #expect(e.suggest(for: "thequick", emojiSwaps: false).autocorrect == "the quick")
+        #expect(e.suggest(for: "havebeen", emojiSwaps: false).autocorrect == "have been")
+        #expect(e.suggest(for: "Thankyou", emojiSwaps: false).autocorrect == "Thank you")
+        // The space landed on the letter above the space bar.
+        #expect(e.suggest(for: "goingbhome", emojiSwaps: false).autocorrect == "going home")
+        // Real words are never split.
+        for w in ["together", "nowhere", "without", "today", "into"] { #expect(e.suggest(for: w, emojiSwaps: false).autocorrect == nil, "\(w)") }
+    }
+    @Test func typingAccuracyHolds() {
+        // Every 25th less-common word is hidden from the dictionary but still typed, standing in for names and unknown words.
+        var kept: [LexiconEntry] = []
+        for (i, e) in Self.lexicon.entries.sorted(by: { $0.frequency > $1.frequency }).enumerated() where !(i > 3000 && i % 25 == 0) { kept.append(e) }
+        let sentences = TypingSimulator.sentences(lexicon: Self.lexicon, nextWords: Self.next, count: 120)
+        func rate(_ tune: (inout SuggestionEngine.Tuning) -> Void) -> Double {
+            let e = SuggestionEngine(lexicon: Lexicon(entries: kept), nextWords: Self.next); tune(&e.tuning)
+            return TypingSimulator(engine: e).run(sentences: sentences).errorRate
+        }
+        let before = rate { $0.spatial = false; $0.split = false; $0.rareWordRatio = 0; $0.twoLetter = false }
+        let now = rate { _ in }
+        #expect(now < before * 0.7, "now \(now), adjacency-only \(before)")
+        #expect(now < 0.035, "word error rate \(now)")
+    }
+}

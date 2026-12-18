@@ -15,8 +15,36 @@ public struct SuggestionResult: Equatable, Sendable {
     public var autocorrect: String?
 }
 
+/// Where a finger landed, in key units: x in key widths (0...10), y in rows with the top letter row spanning 0...1.
+public struct TouchPoint: Equatable, Sendable {
+    public var x: Double, y: Double
+    public init(x: Double, y: Double) { self.x = x; self.y = y }
+}
+
 /// Completions, corrections, emoji swaps and shortcodes for the word being typed. All on device.
 public final class SuggestionEngine: @unchecked Sendable {
+    /// The knobs of the typing model. The defaults are the values the typing simulator scored best (see TypingSimulator).
+    public struct Tuning: Sendable {
+        /// Use where each finger landed: a tap near the border of two keys is cheap to read as either letter.
+        public var spatial = true
+        /// Fix a real but rare word when the taps were ambiguous and a far more common word fits them ("fir" to "for").
+        public var rareWordRatio: Double = 50       // 0 = off; otherwise how many times more common the other word must be
+        /// How far the taps may be from the common word's letters, and how much further for each tenfold it is more common.
+        public var rareWordMaxCost: Double = 0.6
+        public var rareCostPerDecade: Double = 0.08
+        public var rareSameLength = true
+        /// Correct unknown two-letter words too ("tk" to "to") when the taps are known.
+        public var twoLetter = true
+        /// Put back a space that was missed ("thequick"), or that landed on the letter above the space bar ("thebquick").
+        public var split = true
+        /// A tap this close to the border of a neighbouring letter (share of the key's width) can be given to the neighbour.
+        public var neighbourZone: Double = 0.22
+        /// How many times more likely the neighbour must be: at the zone's inner edge, and right on the border.
+        public var neighbourRatioFar: Double = 12, neighbourRatioNear: Double = 4
+        public init() {}
+    }
+    public var tuning = Tuning()
+
     public let lexicon: Lexicon
     public var user: UserLexicon
     public let emoji: EmojiIndex?
@@ -104,15 +132,17 @@ public final class SuggestionEngine: @unchecked Sendable {
         let wn = lexicon.prefixWeight(p + String(neighbour).lowercased())
         guard wn > 0 else { return false }
         if wt == 0 { return true }                                   // the touched letter leads to no word at all
-        let ratio = 12 - 8 * min(max(nearness, 0), 1)                // 12x more likely at the zone's edge, 4x on the boundary
+        let ratio = tuning.neighbourRatioFar - (tuning.neighbourRatioFar - tuning.neighbourRatioNear) * min(max(nearness, 0), 1)
         return wn > wt * ratio
     }
 
     public func isKnown(_ word: String) -> Bool { lexicon.contains(word) || user.knows(word) }
 
     /// `previous` is the word before the one being typed; words that usually follow it rank higher.
-    public func suggest(for token: String, emojiSwaps: Bool = true, after previous: String? = nil) -> SuggestionResult {
+    /// `touches` are where the finger landed for each character of `token`, when the keyboard knows (same count as the token).
+    public func suggest(for token: String, emojiSwaps: Bool = true, after previous: String? = nil, touches: [TouchPoint]? = nil) -> SuggestionResult {
         guard !token.isEmpty else { return SuggestionResult() }
+        let touches = tuning.spatial && touches?.count == token.count ? touches : nil
         if token.hasPrefix(":"), token.count >= 3, let emoji {
             let hits = emoji.search(prefix: token, limit: 3).map { Suggestion($0.emoji, .shortcode) }
             return SuggestionResult(slots: hits, autocorrect: nil)
@@ -143,9 +173,32 @@ public final class SuggestionEngine: @unchecked Sendable {
             auto = cased
             slots = [Suggestion(token, .typed), Suggestion(cased, .correction)]
             if let n = comps.first(where: { $0.word != habit }) { slots.append(Suggestion(display(n.word, like: token), .word)) }
-        } else if !known, token.count >= 3, let (c, cost) = correctionWithCost(for: lower, follows: Set(follows)), !user.isRejected(typed: lower, replacement: c) {
+        } else if !known, token.count >= (tuning.twoLetter && touches != nil ? 2 : 3), let (c, cost) = correctionWithCost(for: lower, follows: Set(follows), touches: touches), !user.isRejected(typed: lower, replacement: c) {
             let cased = display(c, like: token)
-            if cost <= (token.count >= 7 ? 1.6 : 1.25) { auto = cased }      // long words can absorb two slips
+            if cost <= (token.count >= 7 ? 1.6 : (token.count == 2 ? 0.9 : 1.25)) { auto = cased }      // long words can absorb two slips
+            // Two words run together read better as two words than as a far-fetched single one.
+            if auto == nil || cost > 1.0, tuning.split, let two = splitCorrection(for: lower), !user.isRejected(typed: lower, replacement: two) {
+                let casedTwo = Self.matchCase(two, like: token.first?.isUppercase == true ? "Aa" : "a")
+                if auto == nil { auto = casedTwo; slots = [Suggestion(token, .typed), Suggestion(casedTwo, .correction), Suggestion(cased, .word)] }
+                else { slots = [Suggestion(token, .typed), Suggestion(cased, .correction), Suggestion(casedTwo, .word)] }
+            } else {
+                slots = [Suggestion(token, .typed), Suggestion(cased, .correction)]
+                if let n = comps.first(where: { $0.word != c }) { slots.append(Suggestion(display(n.word, like: token), .word)) }
+            }
+        } else if !known, tuning.split, let two = splitCorrection(for: lower), !user.isRejected(typed: lower, replacement: two) {
+            let casedTwo = Self.matchCase(two, like: token.first?.isUppercase == true ? "Aa" : "a")
+            auto = casedTwo
+            slots = [Suggestion(token, .typed), Suggestion(casedTwo, .correction)]
+            if let n = comps.first { slots.append(Suggestion(display(n.word, like: token), .word)) }
+        } else if known, tuning.rareWordRatio > 0, let touches, token.count >= 2, proper[lower] == nil, user.count(lower) == 0,
+                  let mine = lexicon.frequency(of: lower),
+                  let (c, cost) = correctionWithCost(for: lower, follows: Set(follows), touches: touches, sameLength: tuning.rareSameLength),
+                  let theirs = lexicon.frequency(of: c), !user.isRejected(typed: lower, replacement: c),
+                  case let ratio = theirs * (follows.contains(c) ? 8 : 1) / mine, ratio >= tuning.rareWordRatio,
+                  // The more lopsided the two words are, the less the taps have to point at the common one.
+                  cost <= min(tuning.rareWordMaxCost + tuning.rareCostPerDecade * log10(ratio / tuning.rareWordRatio), 1.0) {
+            let cased = display(c, like: token)
+            auto = cased
             slots = [Suggestion(token, .typed), Suggestion(cased, .correction)]
             if let n = comps.first(where: { $0.word != c }) { slots.append(Suggestion(display(n.word, like: token), .word)) }
         } else {
@@ -175,9 +228,36 @@ public final class SuggestionEngine: @unchecked Sendable {
     /// keyboard-adjacent mistakes. nil when nothing is close enough.
     public func correction(for typed: String) -> String? { correctionWithCost(for: typed)?.word }
 
-    public func correctionWithCost(for typed: String, follows: Set<String> = []) -> (word: String, cost: Double)? {
+    /// Two dictionary words that `typed` is when a space is put back: either a space that was never typed ("thequick"), or one
+    /// that landed on a letter of the row above the space bar ("thebquick"). Both halves must be common words.
+    public func splitCorrection(for typed: String) -> String? {
         let t = Array(typed.utf8)
-        guard t.allSatisfy({ ($0 >= 97 && $0 <= 122) || $0 == 39 }), t.count >= 3, let first = t.first(where: { $0 != 39 }) else { return nil }
+        guard t.count >= 4, t.allSatisfy({ ($0 >= 97 && $0 <= 122) || $0 == 39 }) else { return nil }
+        func part(_ bytes: ArraySlice<UInt8>) -> (String, Double)? {
+            let w = String(decoding: bytes, as: UTF8.self)
+            if w == "a" || w == "i" { return (w, 1e9) }
+            guard bytes.count >= 2, let f = lexicon.frequency(of: w), f >= (bytes.count <= 3 ? 2e7 : 2e6) else { return nil }
+            return (w, f)
+        }
+        var best: (String, Double)?
+        let aboveSpace: Set<UInt8> = [99, 118, 98, 110, 109]      // c v b n m
+        for i in 1..<t.count {
+            if let (l, fl) = part(t[..<i]), let (r, fr) = part(t[i...]) {
+                let score = log(fl) + log(fr)
+                if best == nil || score > best!.1 { best = (l + " " + r, score) }
+            }
+            if i < t.count - 1, aboveSpace.contains(t[i]), let (l, fl) = part(t[..<i]), let (r, fr) = part(t[(i + 1)...]) {
+                let score = log(fl) + log(fr) - 1.5
+                if best == nil || score > best!.1 { best = (l + " " + r, score) }
+            }
+        }
+        return best?.0
+    }
+
+    public func correctionWithCost(for typed: String, follows: Set<String> = [], touches: [TouchPoint]? = nil, sameLength: Bool = false) -> (word: String, cost: Double)? {
+        let t = Array(typed.utf8)
+        let touches = touches?.count == t.count ? touches : nil
+        guard t.allSatisfy({ ($0 >= 97 && $0 <= 122) || $0 == 39 }), t.count >= 2, let first = t.first(where: { $0 != 39 }) else { return nil }
         var firsts: [UInt8] = [first]
         for (ch, _) in KeyGeometry.centers where Self.adjacent(Character(UnicodeScalar(first)), ch) { firsts.append(ch.asciiValue!) }
         // Swapping the first two letters ("hte") starts the word with the second typed letter.
@@ -189,9 +269,9 @@ public final class SuggestionEngine: @unchecked Sendable {
             for idx in lexicon.entriesWith(firstLetter: f) {
                 let e = lexicon.entries[Int(idx)]
                 let w = Array(e.word.utf8)
-                if abs(w.count - t.count) > 2 || e.word == typed { continue }
+                if abs(w.count - t.count) > (sameLength ? 0 : 2) || e.word == typed { continue }
                 if f == swapped, !(w.count >= 2 && w[1] == first) { continue }      // only real first-two-letter swaps
-                guard let cost = Self.editCost(t, w, limit: 1.75, scratch: &scratch) else { continue }
+                guard let cost = Self.editCost(t, w, limit: 1.75, scratch: &scratch, touches: touches) else { continue }
                 var score = cost * 2.2 - log(Self.boosted(e.frequency, uses: user.counts[e.word] ?? 0)) * 0.15
                 if w.last == t.last { score -= 0.35 }
                 if w.count == t.count + 1, Self.isSubsequence(t, w) { score -= 0.8 }        // exactly one letter missing: a dropped key press
@@ -200,12 +280,13 @@ public final class SuggestionEngine: @unchecked Sendable {
                 if best == nil || score < best!.score { best = (e.word, score, cost) }
             }
         }
+        if sameLength { return best.map { ($0.word, $0.cost) } }
         // Words the user taught the keyboard are candidates too.
         for (word, uses) in user.counts where uses >= 2 && word != typed {
             let w = Array(word.utf8)
             guard let wf = w.first, firsts.contains(wf), abs(w.count - t.count) <= 2, w.allSatisfy({ ($0 >= 97 && $0 <= 122) || $0 == 39 }) else { continue }
             if wf == swapped, !(w.count >= 2 && w[1] == first) { continue }
-            guard let cost = Self.editCost(t, w, limit: 1.75, scratch: &scratch), !lexicon.contains(word) else { continue }
+            guard let cost = Self.editCost(t, w, limit: 1.75, scratch: &scratch, touches: touches), !lexicon.contains(word) else { continue }
             var score = cost * 2.2 - log(Self.boosted(0, uses: uses)) * 0.15
             if w.last == t.last { score -= 0.35 }
             if w.count == t.count + 1, Self.isSubsequence(t, w) { score -= 0.8 }
@@ -245,8 +326,24 @@ public final class SuggestionEngine: @unchecked Sendable {
         return KeyGeometry.distance(p, q) <= 1.15
     }
 
+    /// Key centres by ASCII code, for the touch-aware substitution cost. x < 0 marks "not a letter key".
+    private static let centerTable: [(x: Double, y: Double)] = {
+        var t = [(x: Double, y: Double)](repeating: (-1, -1), count: 128)
+        for (ch, p) in KeyGeometry.centers { t[Int(ch.asciiValue!)] = p }
+        return t
+    }()
+    /// What it costs to read the tap at `touch` as the letter `b`. A tap on the border between two keys could be either (cheap);
+    /// a tap in the middle of a key was almost certainly meant for that key (as dear as any other wrong letter).
+    static func touchCost(_ touch: TouchPoint, _ b: UInt8) -> Double {
+        guard b < 128 else { return 1.15 }
+        let c = centerTable[Int(b)]
+        guard c.x >= 0 else { return 1.15 }
+        let d = hypot(touch.x - c.x, (touch.y - c.y) * 1.2)       // rows are taller than keys are wide
+        return min(max(0.35 + 1.3 * (d - 0.5), 0.3), 1.15)
+    }
+
     /// Weighted Damerau-Levenshtein over ASCII bytes with an early exit. Scratch rows are reused across calls.
-    static func editCost(_ a: [UInt8], _ b: [UInt8], limit: Double, scratch: inout [Double]) -> Double? {
+    static func editCost(_ a: [UInt8], _ b: [UInt8], limit: Double, scratch: inout [Double], touches: [TouchPoint]? = nil) -> Double? {
         let n = a.count, m = b.count, w = m + 1
         if scratch.count < 3 * w { scratch = [Double](repeating: 0, count: 3 * w) }
         return scratch.withUnsafeMutableBufferPointer { buf -> Double? in
@@ -263,7 +360,7 @@ public final class SuggestionEngine: @unchecked Sendable {
                 let ai = a[i - 1]
                 for j in 1...m {
                     let bj = b[j - 1]
-                    let sub: Double = ai == bj ? 0 : (ai < 128 && bj < 128 && adjTable[Int(ai) * 128 + Int(bj)] ? 0.95 : 1.15)
+                    let sub: Double = ai == bj ? 0 : (touches != nil ? touchCost(touches![i - 1], bj) : (ai < 128 && bj < 128 && adjTable[Int(ai) * 128 + Int(bj)] ? 0.95 : 1.15))
                     var v = min(buf[prev + j - 1] + sub, buf[prev + j] + indel(ai), buf[cur + j - 1] + restore(bj))
                     if i > 1, j > 1, ai == b[j - 2], a[i - 2] == bj { v = min(v, buf[prev2 + j - 2] + 0.55) }
                     buf[cur + j] = v

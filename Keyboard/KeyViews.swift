@@ -90,6 +90,8 @@ final class KeyView: UIView {
         glass?.isHidden = !want
     }
     func refreshAppearance() { refreshColors() }
+    /// Hides the legend while the space bar is being used as a trackpad, the way the stock keyboard blanks its keys.
+    func setBlank(_ on: Bool) { label.alpha = on ? 0 : 1; icon.alpha = on ? 0 : 1 }
     /// A key is built before it has a window, and then its traits are the defaults (light). Look again once it is on screen.
     override func didMoveToWindow() { super.didMoveToWindow(); if window != nil { refreshColors() } }
     private func refreshColors() {
@@ -209,6 +211,7 @@ protocol KeyGridDelegate: AnyObject {
     /// A tap near the edge between two letter keys: true when the neighbour fits the word being typed better.
     func gridPrefersNeighbour(touched: String, neighbour: String, nearness: Double) -> Bool
     func gridVerticalSwipe(down: Bool)       // a quick straight up or down swipe on the keys
+    func gridCursorMode(active: Bool)        // the space bar became (or stopped being) a trackpad
 }
 
 /// Touch counters, kept so reliability problems can be measured on a real device instead of guessed at.
@@ -291,11 +294,15 @@ final class KeyGrid: UIView {
     var letterRowOffset = 0                 // index of the qwerty row (1 when the number row is showing)
     var rowHeight: CGFloat = 54 { didSet { setNeedsLayout() } }
 
-    private enum Mode { case pressed, swipe, alternates, cursor, deleteSwipe }
+    private enum Mode { case pressed, swipe, alternates, cursor, deleteSwipe, pageSlide, committed }
+    /// Where the finger was for the tap being delivered, in the decoder's key units. Read by the delegate inside gridTap.
+    private(set) var tapPoint: CGPoint?
     private final class Track {
         var key: KeyView; let start: CGPoint; var path: [CGPoint]; var mode: Mode = .pressed
         var longPress: Task<Void, Never>?; var repeater: Task<Void, Never>?
         var cursorAnchor: CGFloat; var deleteAnchor: CGFloat; var startedOnLetter = true
+        var cursorCarry: CGFloat = 0; var lastMove: TimeInterval = 0
+        var backSpec: KeySpec?; var hover: KeyView?
         let t0: TimeInterval
         init(key: KeyView, at p: CGPoint, time: TimeInterval) { self.key = key; start = p; t0 = time; path = [p]; cursorAnchor = p.x; deleteAnchor = p.x }
     }
@@ -393,6 +400,17 @@ final class KeyGrid: UIView {
             Diag.bump("began")
             let late = Int((ProcessInfo.processInfo.systemUptime - t.timestamp) * 1000)
             if late > 50 { Diag.bump("lag50") }; if late > 150 { Diag.bump("lag150") }; Diag.max("lagMaxMs", late)
+            // Rollover: when the next finger comes down before the last one lifted, the earlier key is typed now, as the stock
+            // keyboard does. Waiting for the lift typed fast two-thumb letters in the order the fingers left, not arrived.
+            for (other, tr) in tracks where other !== t && tr.mode == .pressed {
+                switch tr.key.spec.kind {
+                case .char, .space, .returnKey, .tab, .shift:
+                    tr.longPress?.cancel(); tr.key.pressed = false; popup.dismiss()
+                    Diag.bump("rollover"); commitTap(tr); tr.mode = .committed
+                default: break
+                }
+            }
+            layoutIfNeeded()        // typing the earlier key can change the page; the new key is found on the keys now showing
             guard var key = keyAt(p) else { Diag.log("began nokey"); continue }
             if let (nb, nearness) = ambiguousNeighbour(of: key, at: p), delegate?.gridPrefersNeighbour(touched: key.text, neighbour: nb.text, nearness: nearness) == true {
                 Diag.bump("ctxPick"); Diag.log("context \(key.text)->\(nb.text)"); key = nb
@@ -429,11 +447,17 @@ final class KeyGrid: UIView {
                     }
                 }
             case .space:
-                track.longPress = Task { @MainActor [weak track] in
-                    try? await Task.sleep(for: .milliseconds(520))
-                    guard let track, !Task.isCancelled, track.mode == .pressed else { return }
-                    track.mode = .cursor
+                track.longPress = Task { @MainActor [weak self, weak track] in
+                    try? await Task.sleep(for: .milliseconds(350))
+                    guard let self, let track, !Task.isCancelled, track.mode == .pressed else { return }
+                    self.beginCursor(track, at: track.path.last?.x ?? track.start.x, time: ProcessInfo.processInfo.systemUptime)
                 }
+            case .page:
+                // The page changes as the finger lands. Sliding on to a key and lifting types it and comes straight back.
+                delegate?.gridTap(key.spec, text: key.text)
+                layoutIfNeeded()
+                track.mode = .pageSlide
+                if let back = keyAt(p), case .page = back.spec.kind { track.backSpec = back.spec }
             case .globe:
                 delegate?.gridGlobe(view: key, event: event)
             default: break
@@ -463,7 +487,7 @@ final class KeyGrid: UIView {
                     }
                 case .space:
                     // Lazy on purpose: a quick tap that drifts sideways must still type a space. Cursor mode needs a real drag after a pause.
-                    if abs(p.x - track.start.x) > 30, t.timestamp - track.t0 > 0.22 { track.longPress?.cancel(); track.mode = .cursor; track.cursorAnchor = p.x }
+                    if abs(p.x - track.start.x) > 30, t.timestamp - track.t0 > 0.22 { track.longPress?.cancel(); beginCursor(track, at: p.x, time: t.timestamp) }
                 case .delete:
                     if p.x < track.start.x - 28 { track.repeater?.cancel(); track.mode = .deleteSwipe; track.deleteAnchor = p.x }
                 default: break
@@ -471,9 +495,22 @@ final class KeyGrid: UIView {
             case .swipe: extendTrail(p)
             case .alternates: alternates.select(atX: (overlay != nil ? convert(p, to: overlay) : p).x, dark: dark)
             case .cursor:
-                let step: CGFloat = 9
-                let n = Int((p.x - track.cursorAnchor) / step)
-                if n != 0 { delegate?.gridMoveCursor(by: n); track.cursorAnchor += CGFloat(n) * step }
+                // Like a trackpad: slow movement is precise (one character per 9 points), a quick flick travels further.
+                let dx = p.x - track.cursorAnchor, dt = max(t.timestamp - track.lastMove, 0.004)
+                track.cursorAnchor = p.x; track.lastMove = t.timestamp
+                let speed = abs(dx) / CGFloat(dt)
+                let gain = speed < 160 ? 1 : min(1 + (speed - 160) / 260, 3.2)
+                track.cursorCarry += dx * gain
+                let n = Int(track.cursorCarry / 9)
+                if n != 0 { delegate?.gridMoveCursor(by: n); track.cursorCarry -= CGFloat(n) * 9 }
+            case .pageSlide:
+                let k = keyAt(p)
+                let over: KeyView? = { if let k, case .char = k.spec.kind { return k }; return nil }()
+                if over !== track.hover {
+                    track.hover?.pressed = false; track.hover = over
+                    if let over { over.pressed = true; showPopup(for: over, text: over.text); delegate?.gridTick() } else { popup.dismiss() }
+                }
+            case .committed: break
             case .deleteSwipe:
                 if track.deleteAnchor - p.x > 38 { delegate?.gridDeleteWord(); track.deleteAnchor = p.x }
             }
@@ -510,9 +547,28 @@ final class KeyGrid: UIView {
                 let alt = alternates.items[safe: alternates.selected] ?? track.key.text
                 alternates.dismiss()
                 delegate?.gridTap(KeySpec(kind: .char(alt), units: 1), text: alt)
-            case .cursor, .deleteSwipe: break
+            case .cursor: endCursor()
+            case .pageSlide:
+                popup.dismiss()
+                if let k = track.hover {
+                    k.pressed = false
+                    tapPoint = nil; delegate?.gridTap(k.spec, text: k.text)
+                    if let back = track.backSpec { delegate?.gridTap(back, text: "") }
+                }
+            case .deleteSwipe, .committed: break
             }
         }
+    }
+
+    private func beginCursor(_ track: Track, at x: CGFloat, time: TimeInterval) {
+        track.mode = .cursor; track.cursorAnchor = x; track.cursorCarry = 0; track.lastMove = time
+        track.key.pressed = false
+        UIView.animate(withDuration: 0.12) { self.rows.forEach { $0.keys.forEach { $0.setBlank(true) } } }
+        delegate?.gridCursorMode(active: true)
+    }
+    private func endCursor() {
+        UIView.animate(withDuration: 0.12) { self.rows.forEach { $0.keys.forEach { $0.setBlank(false) } } }
+        delegate?.gridCursorMode(active: false)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -520,7 +576,8 @@ final class KeyGrid: UIView {
             guard let track = tracks.removeValue(forKey: t) else { continue }
             Diag.bump("cancelled")
             Diag.log("CANCELLED \(track.key.text)")
-            track.longPress?.cancel(); track.repeater?.cancel(); track.key.pressed = false
+            track.longPress?.cancel(); track.repeater?.cancel(); track.key.pressed = false; track.hover?.pressed = false
+            if track.mode == .cursor { endCursor() }
             // iOS cancelled the touch (a system gesture or a stall). The finger meant to type, so still type.
             if track.mode == .pressed { commitTap(track) }
         }
@@ -535,7 +592,9 @@ final class KeyGrid: UIView {
             let t0 = ProcessInfo.processInfo.systemUptime
             Diag.bump("typed")
             Diag.log("tap \(k.text.isEmpty ? "\(k.spec.kind)" : k.text)")
+            tapPoint = (track.path.count > 1 && hypot(track.path.last!.x - track.start.x, track.path.last!.y - track.start.y) > k.frame.width ? track.path.last : track.start).map(unitPoint)
             delegate?.gridTap(k.spec, text: k.text)
+            tapPoint = nil
             Diag.max("tapMsMax", Int((ProcessInfo.processInfo.systemUptime - t0) * 1000))
         }
     }

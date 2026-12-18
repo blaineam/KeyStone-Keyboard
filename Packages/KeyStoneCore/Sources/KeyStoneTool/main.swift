@@ -2,6 +2,32 @@
 import Foundation
 import KeyStoneCore
 
+// Usage: keystone-tool simulate <en.lex.txt> <next.en.txt>     measures typing accuracy with simulated taps
+if CommandLine.arguments.count >= 4, CommandLine.arguments[1] == "simulate" {
+    let lexText = try String(contentsOfFile: CommandLine.arguments[2], encoding: .utf8)
+    let next = NextWords(data: try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[3])))
+    let full = Lexicon(tsv: lexText)
+    // Every 25th less-common word is hidden from the keyboard's dictionary but still typed: names and words it does not know.
+    var kept: [LexiconEntry] = []
+    for (i, e) in full.entries.sorted(by: { $0.frequency > $1.frequency }).enumerated() where !(i > 3000 && i % 25 == 0) { kept.append(e) }
+    let sentences = TypingSimulator.sentences(lexicon: full, nextWords: next, count: Int(ProcessInfo.processInfo.environment["N"] ?? "") ?? 3000)
+    func run(_ name: String, sigma: Double = 0.26, _ tune: (inout SuggestionEngine.Tuning, inout TypingSimulator.Config) -> Void) {
+        let engine = SuggestionEngine(lexicon: Lexicon(entries: kept), nextWords: next)
+        var config = TypingSimulator.Config(); config.sigmaX = sigma
+        tune(&engine.tuning, &config)
+        let r = TypingSimulator(engine: engine).run(sentences: sentences, config: config, keepSamples: Int(ProcessInfo.processInfo.environment["SAMPLES"] ?? "") ?? 0)
+        print(name.padding(toLength: 44, withPad: " ", startingAt: 0), r)
+        for s in r.samples { print(s) }
+    }
+    for sigma in [0.22, 0.30] {
+        print("--- finger spread \(sigma) of a key")
+        run("no help", sigma: sigma) { t, c in c.autocorrect = false; c.neighbourPick = false }
+        run("before: adjacency-only autocorrect", sigma: sigma) { t, c in t.spatial = false; t.split = false; t.rareWordRatio = 0; t.twoLetter = false }
+        run("now: touch-aware, split, rare-word fix", sigma: sigma) { _, _ in }
+        run("now without the edge rule", sigma: sigma) { _, c in c.neighbourPick = false }
+    }
+    exit(0)
+}
 // Usage: KLIPY_APP_KEY=... keystone-tool <output.swift>
 // Writes the obscured built-in key (or nil when unset) so no plain key is ever committed.
 guard CommandLine.arguments.count == 2 else { FileHandle.standardError.write(Data("usage: keystone-tool <out.swift>\n".utf8)); exit(2) }
