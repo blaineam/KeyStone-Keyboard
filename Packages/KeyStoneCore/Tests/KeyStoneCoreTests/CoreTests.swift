@@ -487,6 +487,26 @@ private func realEmoji() throws -> EmojiIndex {
         // Real words are never split.
         for w in ["together", "nowhere", "without", "today", "into"] { #expect(e.suggest(for: w, emojiSwaps: false).autocorrect == nil, "\(w)") }
     }
+    @Test func severalMissedSpacesArePutBack() {
+        let e = engine()
+        #expect(e.suggest(for: "thankyouverymuch", emojiSwaps: false).autocorrect == "thank you very much")
+        #expect(e.suggest(for: "seeyouthere", emojiSwaps: false).autocorrect == "see you there")
+        #expect(e.suggest(for: "ihavebeenthere", emojiSwaps: false).autocorrect == "I have been there")
+        // Two words stay two words.
+        #expect(e.suggest(for: "thequick", emojiSwaps: false).autocorrect == "the quick")
+    }
+    @Test func aDigitFromTheRowAboveIsTheLetterUnderIt() {
+        let e = engine()
+        #expect(e.numberRowSlip(for: "th3") == "the")
+        #expect(e.numberRowSlip(for: "w3re") == "were")
+        #expect(e.numberRowSlip(for: "Y9ur") == "Your")
+        #expect(e.numberRowSlip(for: "w8th") == "with")
+        for w in ["mp3", "co2", "ww2", "h2o", "b2b", "i5", "4th", "2nd", "ps5", "123", "abc123"] { #expect(e.numberRowSlip(for: w) == nil, "\(w)") }
+    }
+    @Test func addressesAreRecognised() {
+        for run in ["https://", "http://www.", "www.", "name@", "example.", "src/", "report."] { #expect(SuggestionEngine.insideAddress(runBefore: run), "\(run)") }
+        for run in ["", "(", "\"", "...", "-"] { #expect(!SuggestionEngine.insideAddress(runBefore: run), "\(run)") }
+    }
     @Test func typingAccuracyHolds() {
         // Every 25th less-common word is hidden from the dictionary but still typed, standing in for names and unknown words.
         var kept: [LexiconEntry] = []

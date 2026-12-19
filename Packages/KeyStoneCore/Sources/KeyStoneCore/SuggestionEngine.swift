@@ -266,27 +266,62 @@ public final class SuggestionEngine: @unchecked Sendable {
     /// Two dictionary words that `typed` is when a space is put back: either a space that was never typed ("thequick"), or one
     /// that landed on a letter of the row above the space bar ("thebquick"). Both halves must be common words.
     public func splitCorrection(for typed: String) -> String? {
-        let t = Array(typed.utf8)
-        guard t.count >= 4, t.allSatisfy({ ($0 >= 97 && $0 <= 122) || $0 == 39 }) else { return nil }
+        let t = Array(typed.utf8), n = t.count
+        guard n >= 4, n <= 48, t.allSatisfy({ ($0 >= 97 && $0 <= 122) || $0 == 39 }) else { return nil }
+        // Each word scores the log of how likely it is, so two words beat three unless the three are a much better reading.
         func part(_ bytes: ArraySlice<UInt8>) -> (String, Double)? {
             let w = String(decoding: bytes, as: UTF8.self)
-            if w == "a" || w == "i" { return (w, 1e9) }
+            if w == "a" || w == "i" { return (w, log(1e9 / 5e11)) }
             guard bytes.count >= 2, let f = lexicon.frequency(of: w), f >= (bytes.count <= 3 ? 2e7 : 2e6) else { return nil }
-            return (w, f)
+            return (w, log(f / 5e11))
         }
-        var best: (String, Double)?
         let aboveSpace: Set<UInt8> = [99, 118, 98, 110, 109]      // c v b n m
-        for i in 1..<t.count {
-            if let (l, fl) = part(t[..<i]), let (r, fr) = part(t[i...]) {
-                let score = log(fl) + log(fr)
-                if best == nil || score > best!.1 { best = (l + " " + r, score) }
-            }
-            if i < t.count - 1, aboveSpace.contains(t[i]), let (l, fl) = part(t[..<i]), let (r, fr) = part(t[(i + 1)...]) {
-                let score = log(fl) + log(fr) - 1.5
-                if best == nil || score > best!.1 { best = (l + " " + r, score) }
+        let most = 4
+        // best[i][k]: the likeliest way to read the first i letters as k words.
+        var best = [[(text: String, score: Double)?]](repeating: [(text: String, score: Double)?](repeating: nil, count: most + 1), count: n + 1)
+        best[0][0] = ("", 0)
+        for i in 1...n {
+            for j in max(0, i - 16)..<i {
+                for k in 0..<most {
+                    guard let lead = best[j][k] else { continue }
+                    func offer(_ from: Int, _ penalty: Double) {
+                        guard from < i, let (w, f) = part(t[from..<i]) else { return }
+                        let score = lead.score + f - penalty
+                        if best[i][k + 1] == nil || score > best[i][k + 1]!.score { best[i][k + 1] = (lead.text.isEmpty ? w : lead.text + " " + w, score) }
+                    }
+                    offer(j, 0)
+                    // The space landed on a letter above the space bar.
+                    if k >= 1, aboveSpace.contains(t[j]) { offer(j + 1, 1.5) }
+                }
             }
         }
-        return best?.0
+        guard let text = (2...most).compactMap({ best[n][$0] }).max(by: { $0.score < $1.score })?.text else { return nil }
+        return text.split(separator: " ").map { $0 == "i" ? "I" : String($0) }.joined(separator: " ")
+    }
+
+    /// The number row sits right above the top letters. A word with a digit in it, where the letter under that digit makes a
+    /// common word ("th3" is "the", "w3re" is "were"), was a finger that went one row too high.
+    public func numberRowSlip(for typed: String) -> String? {
+        let lower = typed.lowercased()
+        let below: [Character: Character] = ["1": "q", "2": "w", "3": "e", "4": "r", "5": "t", "6": "y", "7": "u", "8": "i", "9": "o", "0": "p"]
+        let digits = lower.filter { below[$0] != nil }.count, letters = lower.count - digits
+        guard digits >= 1, letters >= 2, digits <= letters, lower.allSatisfy({ below[$0] != nil || ($0 >= "a" && $0 <= "z") }),
+              !["co2", "ww2", "ww1"].contains(lower), !user.knows(lower) else { return nil }
+        let word = String(lower.map { below[$0] ?? $0 })
+        guard let f = lexicon.frequency(of: word), f >= 2e6, !user.isRejected(typed: lower, replacement: word) else { return nil }
+        return display(word, like: typed.first?.isUppercase == true ? "Aa" : "a")
+    }
+
+    /// The endings of web addresses. A word followed by a full stop and one of these is a site's name, not a sentence.
+    public static let domainEndings: Set<String> = ["com", "org", "net", "edu", "gov", "io", "co", "app", "dev", "ai", "me", "us", "uk", "ca", "de",
+        "fr", "info", "biz", "tv", "fm", "ly", "gg", "xyz", "church", "online", "site", "store", "tech", "blog", "news", "live", "shop", "dog"]
+    /// True when the text right before a word (no space between) shows the word is part of a web or mail address, a path or
+    /// a file name: after "https://", "www.", "name@", or a full stop that follows a letter.
+    public static func insideAddress(runBefore: String) -> Bool {
+        if runBefore.isEmpty { return false }
+        if runBefore.contains("://") || runBefore.contains("@") || runBefore.lowercased().hasPrefix("www.") || runBefore.contains("/") { return true }
+        if runBefore.last == ".", let c = runBefore.dropLast().last, c.isLetter || c.isNumber { return true }
+        return false
     }
 
     public func correctionWithCost(for typed: String, follows: Set<String> = [], touches: [TouchPoint]? = nil, sameLength: Bool = false) -> (word: String, cost: Double)? {

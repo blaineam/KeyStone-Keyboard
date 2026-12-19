@@ -293,3 +293,42 @@ final class ShortKeyboardTests: KeyboardTestCase {
         XCTAssertEqual(text, "hi 7 ok")
     }
 }
+
+/// Web addresses are left exactly as typed; number-row misses and run-together words are fixed.
+final class AddressAndSlipTests: KeyboardTestCase {
+    /// Types letters, digits and punctuation, changing page the way a person would.
+    func typeAny(_ s: String, file: StaticString = #filePath, line: UInt = #line) {
+        for ch in s {
+            if ch == " " { tap("space", file: file, line: line); continue }
+            if ch.isLetter { if kb.currentPage != .letters { tap("ABC", file: file, line: line) } }
+            else if kb.currentPage == .letters { tap("123", file: file, line: line) }
+            tap(String(ch), file: file, line: line)
+        }
+    }
+    func testAnAddressWithASchemeIsLeftAsTyped() {
+        typeAny("https://discipleschurch.com ")
+        XCTAssertEqual(text, "https://discipleschurch.com ")
+    }
+    func testABareSiteNameIsPutBackWhenItsEndingArrives() {
+        typeAny("discipleschurch.com ")
+        XCTAssertEqual(text, "discipleschurch.com ")
+    }
+    func testAMailAddressIsLeftAsTyped() {
+        typeAny("helo@thequick.io ")
+        XCTAssertEqual(text, "helo@thequick.io ")
+    }
+    func testRunTogetherWordsStillSplitBeforeAFullStopInASentence() {
+        typeAny("thequick. ")
+        XCTAssertEqual(text, "the quick. ")
+    }
+    func testSeveralWordsRunTogetherAreSplit() {
+        type("thankyouverymuch ")
+        XCTAssertEqual(text, "thank you very much ")
+    }
+    func testADigitFromTheRowAboveIsReadAsTheLetterUnderIt() {
+        typeAny("th3 w3re ")
+        XCTAssertEqual(text, "the were ")
+        typeAny("mp3 ")
+        XCTAssertEqual(text, "the were mp3 ")
+    }
+}

@@ -55,6 +55,8 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     private var decoder: SwipeDecoder?
     private var history = EditHistory()
     private var lastAutocorrect: (typed: String, corrected: String, terminator: String)?
+    /// A word changed as a full stop was typed. If a web address ending comes next, the change is taken back.
+    private var dotCorrection: (typed: String, corrected: String)?
     private var swipeAlternatives: (word: String, alts: [String])?
     private var pendingResult = SuggestionResult()
     private let impact = UIImpactFeedbackGenerator(style: .light)
@@ -660,9 +662,32 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
 
     /// Replaces the typed word with its autocorrection when one is pending. Returns the terminator-aware result.
     private func applyAutocorrect(terminator: String) -> Bool {
-        guard settings.autocorrect, typingAllowed, !tokenEdited, let engine else { return false }
+        guard settings.autocorrect, typingAllowed, let engine else { return false }
+        let all = ctxBefore()
+        let run = String(all.reversed().prefix { !$0.isWhitespace }.reversed())          // everything since the last space
+        // "disciples church." followed by "com" was a site's name all along: put it back the way it was typed.
+        if let d = dotCorrection, SuggestionEngine.domainEndings.contains(currentToken().lowercased()), terminator != ".",
+           all.hasSuffix(d.corrected + "." + currentToken()) {
+            let ending = currentToken()
+            replaceBeforeCursor(d.corrected + "." + ending, with: d.typed + "." + ending)
+            engineLock.lock(); engine.user.reject(typed: d.typed, replacement: d.corrected); engineLock.unlock()
+            dotCorrection = nil
+            return false
+        }
+        dotCorrection = nil
+        guard !tokenEdited, terminator != "/" else { return false }
+        // A finger one row too high on the number row: "th3" is "the".
+        if run.contains(where: \.isNumber), let fix = { engineLock.lock(); defer { engineLock.unlock() }; return engine.numberRowSlip(for: run) }() {
+            replaceBeforeCursor(run, with: fix + terminator)
+            observe(fix, before: String(all.dropLast(run.count)))
+            lastAutocorrect = (run, fix, terminator)
+            return true
+        }
         let token = currentToken()
         guard !token.isEmpty, !token.hasPrefix(":") else { return false }
+        // Web and mail addresses, paths and file names are typed on purpose, letter by letter.
+        if SuggestionEngine.insideAddress(runBefore: String(run.dropLast(token.count))) { return false }
+        if terminator == ":", ["http", "https", "ftp", "mailto", "tel", "sms"].contains(token.lowercased()) { return false }
         let corrected = pendingToken == token ? pendingResult.autocorrect : { engineLock.lock(); defer { engineLock.unlock() }; return engine.suggest(for: token, emojiSwaps: false, after: previousWord(before: token), touches: touches(for: token)).autocorrect }()
         guard let corrected else { return false }
         Diag.log("autocorrect \(token.count)ch -> \(corrected.count)ch")
@@ -676,6 +701,7 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
             observe(corrected, before: before)
         }
         lastAutocorrect = (token, corrected, terminator)
+        if terminator == "." { dotCorrection = (token, corrected) }
         return true
     }
     private func learnCurrentToken() {
@@ -694,6 +720,7 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         if !(s.count == 1 && (s.first!.isLetter || s == "'" || s == "’")) { tokenEdited = false }
         let isLetter = s.count == 1 && (s.first!.isLetter || s == "'" || s == "’")
         if isLetter { noteTap(before: currentToken(), typed: s) }
+        if s == "/" { _ = applyAutocorrect(terminator: "/") }           // only ever takes back a change to a site's name
         if !isLetter, ".,!?;:".contains(s), applyAutocorrect(terminator: s) {
             // corrected word + punctuation inserted together
         } else if page == .developer, s.count == 1, let ch = s.first {
