@@ -332,3 +332,50 @@ final class AddressAndSlipTests: KeyboardTestCase {
         XCTAssertEqual(text, "the were mp3 ")
     }
 }
+
+/// The number row sits right on top of the top letters, so a finger that aims for a letter and lands high types a digit. A tap in
+/// the lower part of a digit while a word is under way is the letter below it; the reverse holds while a number is being typed.
+final class NumberRowTouchTests: KeyboardTestCase {
+    override func setUp() async throws {
+        try await super.setUp()
+        UserDefaults.standard.set(1, forKey: "numberRowMode")          // number row always on
+        kb.rebuildKeys(animated: false)
+        layout()
+    }
+    /// How far from a key's centre to tap so the touch sits `share` of a row's height above (negative: below) the key's lower edge.
+    private func low(_ share: CGFloat) -> CGFloat { (key("3")?.frame.height ?? 50) * (0.5 - share) }
+    private func high(_ share: CGFloat) -> CGFloat { -(key("e")?.frame.height ?? 50) * (0.5 - share) }
+
+    func testALowTapOnADigitInsideAWordIsTheLetterBelow() {
+        type("th"); tap("3", dy: low(0.08))
+        XCTAssertEqual(text, "the")
+        type(" "); type("w"); tap("3", dy: low(0.20))
+        XCTAssertEqual(text, "the we")
+    }
+    func testASquareTapOnADigitInsideAWordIsStillADigit() {
+        type("mp"); tap("3")
+        XCTAssertEqual(text, "mp3")
+    }
+    func testAtTheStartOfAWordOnlyTheBorderTurnsADigitIntoALetter() {
+        type("hi "); tap("3", dy: low(0.30))        // well inside the digit
+        XCTAssertEqual(text, "hi 3")
+        tap("space"); tap("3", dy: low(0.30)); tap("space"); type("so "); tap("3", dy: low(0.05))     // right on the border, no number before
+        XCTAssertEqual(text, "hi 3 3 so e")
+    }
+    func testWhileTypingANumberADigitStaysADigitEvenOnTheBorder() {
+        type("12"); tap("space"); tap("3", dy: low(0.05))
+        XCTAssertEqual(text, "12 3")
+    }
+    func testAHighTapOnATopRowLetterWhileTypingANumberIsTheDigit() {
+        tap("2"); tap("0"); tap("e", dy: high(0.08))
+        XCTAssertEqual(text, "203")
+    }
+    func testAHighTapOnALetterInsideAWordStaysALetter() {
+        type("th"); tap("e", dy: high(0.05))
+        XCTAssertEqual(text, "the")
+    }
+    func testLettersStraightAfterANumberAreNotCorrected() {
+        type("5mins "); type("10pts ")
+        XCTAssertEqual(text, "5mins 10pts ")
+    }
+}

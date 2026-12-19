@@ -503,6 +503,42 @@ private func realEmoji() throws -> EmojiIndex {
         #expect(e.numberRowSlip(for: "w8th") == "with")
         for w in ["mp3", "co2", "ww2", "h2o", "b2b", "i5", "4th", "2nd", "ps5", "123", "abc123"] { #expect(e.numberRowSlip(for: w) == nil, "\(w)") }
     }
+    /// The number row sits on top of the letters: a tap low on a digit while a word is under way is the letter below it.
+    @Test func aLowTapOnADigitInsideAWordIsTheLetterUnderIt() {
+        let e = engine()
+        #expect(e.prefersLetterBelowDigit(run: "th", afterNumber: false, digit: "3", nearness: 0.2))      // "the"
+        #expect(e.prefersLetterBelowDigit(run: "w", afterNumber: false, digit: "3", nearness: 0.2))       // "we"
+        #expect(e.prefersLetterBelowDigit(run: "Yo", afterNumber: false, digit: "7", nearness: 0.2))      // "you"
+        // "th3" is already a digit in the word; the number-row fix at the space deals with it.
+        #expect(!e.prefersLetterBelowDigit(run: "th3", afterNumber: false, digit: "4", nearness: 0.9))
+        // No word starts "mpq": only right on the border does the letter win over a digit.
+        #expect(!e.prefersLetterBelowDigit(run: "mp", afterNumber: false, digit: "1", nearness: 0.2))
+        #expect(e.prefersLetterBelowDigit(run: "mp", afterNumber: false, digit: "1", nearness: 0.9))
+    }
+    @Test func aDigitAtTheStartOfAWordStaysADigitUnlessRightOnTheBorder() {
+        let e = engine()
+        #expect(!e.prefersLetterBelowDigit(run: "", afterNumber: false, digit: "3", nearness: 0.3))
+        #expect(e.prefersLetterBelowDigit(run: "", afterNumber: false, digit: "3", nearness: 0.9))
+        // While a number is being typed ("12 3"), the digit is kept even on the border.
+        #expect(!e.prefersLetterBelowDigit(run: "", afterNumber: true, digit: "3", nearness: 0.9))
+    }
+    @Test func aHighTapOnATopRowLetterWhileTypingANumberIsTheDigit() {
+        let e = engine()
+        #expect(e.prefersDigitAboveLetter(run: "202", letter: "e", nearness: 0.5))
+        #expect(!e.prefersDigitAboveLetter(run: "202", letter: "e", nearness: 0.1))
+        // Number endings: "5th", "3rd", "10pm" need a tap nearer the border.
+        #expect(!e.prefersDigitAboveLetter(run: "5", letter: "t", nearness: 0.5))
+        #expect(!e.prefersDigitAboveLetter(run: "3", letter: "r", nearness: 0.5))
+        #expect(!e.prefersDigitAboveLetter(run: "10", letter: "p", nearness: 0.5))
+        // Letters are never turned into digits inside a word, or at the start of one.
+        #expect(!e.prefersDigitAboveLetter(run: "th", letter: "e", nearness: 1))
+        #expect(!e.prefersDigitAboveLetter(run: "", letter: "e", nearness: 1))
+        #expect(!e.prefersDigitAboveLetter(run: "202", letter: "a", nearness: 1))                         // second row: nothing above
+    }
+    @Test func lettersStraightAfterANumberAreUnitsNotMistypes() {
+        for run in ["5", "10", "2025", "abc3"] { #expect(SuggestionEngine.followsDigit(runBefore: run), "\(run)") }
+        for run in ["", "(", "5 ", "five", "3."] { #expect(!SuggestionEngine.followsDigit(runBefore: run), "\(run)") }
+    }
     @Test func addressesAreRecognised() {
         for run in ["https://", "http://www.", "www.", "name@", "example.", "src/", "report."] { #expect(SuggestionEngine.insideAddress(runBefore: run), "\(run)") }
         for run in ["", "(", "\"", "...", "-"] { #expect(!SuggestionEngine.insideAddress(runBefore: run), "\(run)") }

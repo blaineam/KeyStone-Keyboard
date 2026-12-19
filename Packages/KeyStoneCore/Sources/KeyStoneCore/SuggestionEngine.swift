@@ -61,6 +61,11 @@ public final class SuggestionEngine: @unchecked Sendable {
         public var neighbourZone: Double = 0.22
         /// How many times more likely the neighbour must be: at the zone's inner edge, and right on the border.
         public var neighbourRatioFar: Double = 12, neighbourRatioNear: Double = 4
+        /// The number row sits right on top of the letters. A tap in the lower part of a digit key (share of the row's height) can
+        /// be given to the letter under it, and a tap in the upper part of a top-row letter to the digit above it.
+        public var digitZone: Double = 0.45, letterTopZone: Double = 0.30
+        /// Where no word is under way, the lower edge of a digit key becomes a letter only when this close to the border (0...1).
+        public var digitStartNearness: Double = 0.6
         public init() {}
     }
     public var tuning = Tuning()
@@ -155,6 +160,34 @@ public final class SuggestionEngine: @unchecked Sendable {
         let ratio = tuning.neighbourRatioFar - (tuning.neighbourRatioFar - tuning.neighbourRatioNear) * min(max(nearness, 0), 1)
         return wn > wt * ratio
     }
+
+    public static let letterBelowDigit: [Character: Character] = ["1": "q", "2": "w", "3": "e", "4": "r", "5": "t", "6": "y", "7": "u", "8": "i", "9": "o", "0": "p"]
+    public static let digitAboveLetter: [Character: Character] = Dictionary(uniqueKeysWithValues: letterBelowDigit.map { ($1, $0) })
+
+    /// A tap in the lower part of a digit key, where the letter under it is just below. `run` is the letters and digits typed since
+    /// the last space or punctuation; `afterNumber` is true when the word before was a number. A digit in the middle of a word is
+    /// almost never meant, so with letters already typed the letter wins whenever it can continue a word (and, right on the
+    /// border, even when it cannot: a name). At the start of a word a digit stays a digit unless the tap is right on the border
+    /// and no number is being typed. Reads only the fixed dictionary, so it is safe to call from the touch handler.
+    public func prefersLetterBelowDigit(run: String, afterNumber: Bool, digit: Character, nearness: Double) -> Bool {
+        guard let below = Self.letterBelowDigit[digit] else { return false }
+        let p = run.lowercased()
+        if p.isEmpty { return !afterNumber && nearness >= tuning.digitStartNearness }
+        guard p.allSatisfy({ $0.isLetter && $0.isASCII }) else { return false }          // "th3" is already a number-row slip
+        if lexicon.prefixWeight(p + String(below)) > 0 { return true }
+        return nearness >= tuning.digitStartNearness
+    }
+
+    /// The other way: a tap in the upper part of a top-row letter while a number is being typed ("2025" then a tap on the top edge of
+    /// the key under 3). The letters that start a number's ending ("5th", "3rd", "10pm") need a tap nearer the border.
+    public func prefersDigitAboveLetter(run: String, letter: Character, nearness: Double) -> Bool {
+        guard Self.digitAboveLetter[Character(letter.lowercased())] != nil else { return false }
+        guard !run.isEmpty, run.allSatisfy({ $0.isNumber && $0.isASCII }) else { return false }
+        return nearness >= (["t", "r", "p"].contains(Character(letter.lowercased())) ? 0.75 : 0.35)
+    }
+
+    /// True when a letter run follows a digit with no space ("5mins", "10pts", "3rd"): units and endings typed on purpose.
+    public static func followsDigit(runBefore: String) -> Bool { runBefore.last?.isNumber == true }
 
     public func isKnown(_ word: String) -> Bool { lexicon.contains(word) || user.knows(word) }
 

@@ -34,6 +34,16 @@ if CommandLine.arguments.count >= 4, CommandLine.arguments[1] == "simulate" {
             }
         }
     }
+    print("--- number row showing: fingers that go too high land on a digit (negative bias = higher on the key)")
+    for (spread, bias) in [(0.20, 0.0), (0.26, 0.0), (0.26, -0.10), (0.30, -0.15)] {
+        run("spread \(spread) bias \(bias): build 72 (fix at the space)", sigma: 0.26) { _, c in c.numberRow = true; c.verticalPick = false; c.sigmaY = spread; c.biasY = bias }
+        run("spread \(spread) bias \(bias): with the touch zone", sigma: 0.26) { _, c in c.numberRow = true; c.sigmaY = spread; c.biasY = bias }
+    }
+    if ProcessInfo.processInfo.environment["ZONES"] != nil {
+        for z in [0.3, 0.42, 0.55, 0.7] { for st in [0.4, 0.6, 0.8] {
+            run("zone \(z) start \(st) (spread .26 bias -.1)", sigma: 0.26) { t, c in c.numberRow = true; c.sigmaY = 0.26; c.biasY = -0.10; t.digitZone = z; t.digitStartNearness = st }
+        } }
+    }
     print("--- a typist who never misses (anything wrong here is the keyboard's doing)")
     run("as shipped in 1.0.1", sigma: 0.03) { t, c in c.sigmaY = 0.03; t.rareCostPerDecade = 0.08; t.rareCostCeiling = 1.0; t.contextLift = 8; t.fragmentPenalty = 1; t.squareSlipCost = 1.0; t.frequencyWeight = 0.15; t.droppedLetterBonus = 0.8; t.strayLetterCost = 0.85; t.firstLetterPenalty = 0.5; t.personalLift = 1; t.squareTapRatio = 0 }
     run("now", sigma: 0.03) { _, c in c.sigmaY = 0.03 }

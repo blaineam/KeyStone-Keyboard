@@ -14,6 +14,10 @@ public struct TypingSimulator {
         /// How often a finger goes for the key beside the one it wanted and lands squarely on it (a slip, not a near miss).
         public var slip = 0.0
         public var neighbourPick = true
+        /// The number row shows above the letters: a tap that goes too high types a digit, as on the keyboard.
+        public var numberRow = false
+        /// Give a tap near the number row's lower edge to the letter below it (and the reverse), when the word says so.
+        public var verticalPick = true
         public var autocorrect = true
         public var seed: UInt64 = 42
         public init() {}
@@ -71,6 +75,7 @@ public struct TypingSimulator {
     public func run(sentences: [[String]], config: Config = Config(), keepSamples: Int = 0) -> Report {
         var rng = Random(state: config.seed)
         var report = Report()
+        let yOff = config.numberRow ? 1.0 : 0.0
         for sentence in sentences {
             var out: [String] = [], raw: [String] = []
             var token = "", touches: [TouchPoint] = [], rawToken = ""
@@ -79,12 +84,29 @@ public struct TypingSimulator {
                 if !rawToken.isEmpty { raw.append(rawToken); rawToken = "" }
                 guard !token.isEmpty else { return }
                 var word = token
-                if config.autocorrect, let fix = engine.suggest(for: token, emojiSwaps: false, after: previous, touches: touches).autocorrect { word = fix.lowercased() }
+                if token.contains(where: \.isNumber) {          // the keyboard's own fix for a finger one row too high
+                    if config.autocorrect, let fix = engine.numberRowSlip(for: token) { word = fix.lowercased() }
+                } else if config.autocorrect, let fix = engine.suggest(for: token, emojiSwaps: false, after: previous, touches: touches).autocorrect { word = fix.lowercased() }
                 out.append(contentsOf: word.split(separator: " ").map(String.init))
                 previous = out.last
                 token = ""; touches = []
             }
-            func tap(_ p: TouchPoint) {
+            func tap(_ pIn: TouchPoint) {
+                var p = pIn
+                if config.numberRow {
+                    // Row 0 is the digit row; the letters and space bar are one row lower than in the plain layout.
+                    if p.y < 1 {
+                        let digit = Array("1234567890")[min(max(Int(p.x.rounded(.down)), 0), 9)]
+                        let border = 1 - p.y
+                        if config.verticalPick, border < engine.tuning.digitZone,
+                           engine.prefersLetterBelowDigit(run: token, afterNumber: false, digit: digit, nearness: 1 - border / engine.tuning.digitZone),
+                           let below = SuggestionEngine.letterBelowDigit[digit] {
+                            rawToken.append(digit); token.append(below); touches.append(TouchPoint(x: p.x, y: max(p.y + 0.1, 0.1))); return
+                        }
+                        rawToken.append(digit); token.append(digit); touches.append(p); return
+                    }
+                    p = TouchPoint(x: p.x, y: p.y - 1)
+                }
                 let hit = Self.key(at: p)
                 switch hit {
                 case .letter(let ch, _, _):
@@ -104,9 +126,9 @@ public struct TypingSimulator {
                         let letters = Array(KeyGeometry.rows[row].letters), j = rng.unit() < 0.5 ? i - 1 : i + 1
                         if letters.indices.contains(j), let n = KeyGeometry.centers[letters[j]] { c = n }
                     }
-                    tap(TouchPoint(x: c.x + rng.normal() * config.sigmaX, y: c.y + config.biasY + rng.normal() * config.sigmaY))
+                    tap(TouchPoint(x: c.x + rng.normal() * config.sigmaX, y: c.y + yOff + config.biasY + rng.normal() * config.sigmaY))
                 }
-                if n < sentence.count - 1 { tap(TouchPoint(x: 5.1 + rng.normal() * config.sigmaX * 2, y: 3.5 + config.biasY + rng.normal() * config.sigmaY)) }
+                if n < sentence.count - 1 { tap(TouchPoint(x: 5.1 + rng.normal() * config.sigmaX * 2, y: 3.5 + yOff + config.biasY + rng.normal() * config.sigmaY)) }
             }
             commit()
             report.words += sentence.count

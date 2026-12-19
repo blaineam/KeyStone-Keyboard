@@ -687,6 +687,8 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         guard !token.isEmpty, !token.hasPrefix(":") else { return false }
         // Web and mail addresses, paths and file names are typed on purpose, letter by letter.
         if SuggestionEngine.insideAddress(runBefore: String(run.dropLast(token.count))) { return false }
+        // Units and endings typed straight after a number ("5mins", "10pts", "3rd") are left as typed.
+        if SuggestionEngine.followsDigit(runBefore: String(run.dropLast(token.count))) { return false }
         if terminator == ":", ["http", "https", "ftp", "mailto", "tel", "sms"].contains(token.lowercased()) { return false }
         let corrected = pendingToken == token ? pendingResult.autocorrect : { engineLock.lock(); defer { engineLock.unlock() }; return engine.suggest(for: token, emojiSwaps: false, after: previousWord(before: token), touches: touches(for: token)).autocorrect }()
         guard let corrected else { return false }
@@ -848,6 +850,21 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         guard settings.autocorrect, sink == nil, !isPlainField, proxy.autocorrectionType != .no, let engine,
               let t = touched.first, let n = neighbour.first else { return false }
         return engine.prefersNeighbour(prefix: currentToken(), touched: t, neighbour: n, nearness: nearness)
+    }
+
+    func gridPrefersVertical(touched: String, neighbour: String, borderDistance: Double) -> Bool {
+        guard settings.autocorrect, sink == nil, !isPlainField, proxy.autocorrectionType != .no, let engine,
+              let t = touched.first, let n = neighbour.first else { return false }
+        let before = ctxBefore()
+        let run = String(before.reversed().prefix { $0.isASCII && ($0.isLetter || $0.isNumber) }.reversed())
+        if t.isNumber {
+            guard SuggestionEngine.letterBelowDigit[t] == Character(n.lowercased()), borderDistance < engine.tuning.digitZone else { return false }
+            let lead = before.dropLast(run.count)
+            let afterNumber = run.isEmpty && lead.reversed().drop { $0 == " " }.prefix { $0.isLetter || $0.isNumber }.contains { $0.isNumber }
+            return engine.prefersLetterBelowDigit(run: run, afterNumber: afterNumber, digit: t, nearness: 1 - borderDistance / engine.tuning.digitZone)
+        }
+        guard SuggestionEngine.digitAboveLetter[Character(t.lowercased())] == n, borderDistance < engine.tuning.letterTopZone else { return false }
+        return engine.prefersDigitAboveLetter(run: run, letter: t, nearness: 1 - borderDistance / engine.tuning.letterTopZone)
     }
 
     func gridTap(_ spec: KeySpec, text: String) {

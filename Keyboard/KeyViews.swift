@@ -212,6 +212,9 @@ protocol KeyGridDelegate: AnyObject {
     func gridGlobe(view: UIView, event: UIEvent?)
     /// A tap near the edge between two letter keys: true when the neighbour fits the word being typed better.
     func gridPrefersNeighbour(touched: String, neighbour: String, nearness: Double) -> Bool
+    /// A tap near the edge between the number row and the top letters. `borderDistance` is how far from the shared edge, as a
+    /// share of a row's height; true when the neighbour (the letter under a digit, or the digit above a letter) is the better key.
+    func gridPrefersVertical(touched: String, neighbour: String, borderDistance: Double) -> Bool
     func gridVerticalSwipe(down: Bool)       // a quick straight up or down swipe on the keys
     func gridCursorMode(active: Bool)        // the space bar became (or stopped being) a trackpad
 }
@@ -311,7 +314,7 @@ final class KeyGrid: UIView {
         var longPress: Task<Void, Never>?; var repeater: Task<Void, Never>?
         var cursorAnchor: CGFloat; var deleteAnchor: CGFloat; var startedOnLetter = true
         var cursorCarry: CGFloat = 0; var lastMove: TimeInterval = 0
-        var backSpec: KeySpec?; var hover: KeyView?
+        var backSpec: KeySpec?; var hover: KeyView?; var snappedDown = false
         let t0: TimeInterval
         init(key: KeyView, at p: CGPoint, time: TimeInterval) { self.key = key; start = p; t0 = time; path = [p]; cursorAnchor = p.x; deleteAnchor = p.x }
     }
@@ -392,6 +395,20 @@ final class KeyGrid: UIView {
         return (nb, Double(1 - d / zone))
     }
 
+    /// The key across the border between the number row and the top letters, and how far from that border the touch is (share of a
+    /// row's height). Only while the number row shows, and only for a digit key or a top-row letter key.
+    private func verticalNeighbour(of key: KeyView, at p: CGPoint) -> (KeyView, Double)? {
+        guard letterRowOffset == 1, rows.count >= 2, rowH > 0, case .char = key.spec.kind, key.text.count == 1 else { return nil }
+        let isDigit = rows[0].keys.contains { $0 === key }, isTopLetter = rows[1].keys.contains { $0 === key }
+        guard isDigit || isTopLetter else { return nil }
+        let other = rows[isDigit ? 1 : 0].keys
+        guard let nb = other.first(where: { p.x >= $0.frame.minX && p.x < $0.frame.maxX }) ?? (p.x < 0 ? other.first : other.last),
+              case .char = nb.spec.kind, nb.text.count == 1 else { return nil }
+        let d = isDigit ? rowH - p.y : p.y - rowH
+        guard d >= 0 else { return nil }
+        return (nb, Double(d / rowH))
+    }
+
     /// Converts a grid point to the decoder's unit space (qwerty row 0 at y 0..1, x in key widths).
     func unitPoint(_ p: CGPoint) -> CGPoint {
         CGPoint(x: p.x / (bounds.width / 10), y: p.y / rowH - CGFloat(letterRowOffset))
@@ -432,12 +449,18 @@ final class KeyGrid: UIView {
             }
             layoutIfNeeded()        // typing the earlier key can change the page; the new key is found on the keys now showing
             guard var key = keyAt(p) else { Diag.log("began nokey"); return }
+            let first = key
             if let (nb, nearness) = ambiguousNeighbour(of: key, at: p), delegate?.gridPrefersNeighbour(touched: key.text, neighbour: nb.text, nearness: nearness) == true {
                 Diag.bump("ctxPick"); Diag.log("context \(key.text)->\(nb.text)"); key = nb
             }
+            var snappedDown = false
+            if key === first, let (nb, d) = verticalNeighbour(of: key, at: p), delegate?.gridPrefersVertical(touched: key.text, neighbour: nb.text, borderDistance: d) == true {
+                Diag.bump("rowPick"); Diag.log("row \(key.text)->\(nb.text)")
+                snappedDown = key.text.first?.isNumber == true; key = nb
+            }
             Diag.log("down \(key.text.isEmpty ? "\(key.spec.kind)" : key.text) late=\(late)ms")
             if case .char = key.spec.kind { Diag.offset(dx: (p.x - key.frame.midX) / max(key.frame.width, 1), dy: (p.y - key.frame.midY) / max(rowH, 1)) }
-            let track = Track(key: key, at: p, time: time); tracks[t] = track
+            let track = Track(key: key, at: p, time: time); track.snappedDown = snappedDown; tracks[t] = track
             key.pressed = true
             delegate?.gridTick()
             switch key.spec.kind {
@@ -613,6 +636,8 @@ final class KeyGrid: UIView {
             Diag.bump("typed")
             Diag.log("tap \(k.text.isEmpty ? "\(k.spec.kind)" : k.text)")
             tapPoint = (track.path.count > 1 && hypot(track.path.last!.x - track.start.x, track.path.last!.y - track.start.y) > k.frame.width ? track.path.last : track.start).map(unitPoint)
+            // A tap on the lower edge of a digit that was given to the letter under it counts as a tap at the top edge of that letter.
+            if track.snappedDown, var tp = tapPoint { tp.y = max(tp.y, 0.1); tapPoint = tp }
             delegate?.gridTap(k.spec, text: k.text)
             tapPoint = nil
             Diag.max("tapMsMax", Int((ProcessInfo.processInfo.systemUptime - t0) * 1000))
