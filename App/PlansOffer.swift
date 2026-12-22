@@ -12,7 +12,9 @@ import MillerSuite
 @MainActor
 enum PlansOffer {
     #if canImport(MillerSuite)
-    static let center: SuiteOfferCenter = {
+    static let center = makeCenter()
+
+    private static func makeCenter() -> SuiteOfferCenter {
         let center = SuiteOfferCenter(
             policy: SuiteOfferPolicy(appID: KeyStoneSuiteConfig.bundleID, rules: .init(daysOfUse: 3, wins: 3, repeats: [.init(days: 30, wins: 3), .init(days: 90, wins: 3)])),
             productIDs: [ProCatalog.productID] + StoreKitSuiteSource.productIDs(bundleID: KeyStoneSuiteConfig.bundleID, family: .utility),
@@ -22,7 +24,7 @@ enum PlansOffer {
                 return await .check(alreadyPaid: ProStore.shared.isPro)
             })
         return center
-    }()
+    }
     #endif
 
     static func finishedSomething() {
