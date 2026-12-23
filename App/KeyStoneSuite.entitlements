@@ -7,13 +7,5 @@
 		<string>$(AppIdentifierPrefix)com.wemiller.keystone.shared</string>
 		<string>$(AppIdentifierPrefix)com.blainemiller.suite.entitlement</string>
 	</array>
-	<key>com.apple.developer.icloud-container-identifiers</key>
-	<array>
-		<string>iCloud.com.blainemiller.suite</string>
-	</array>
-	<key>com.apple.developer.icloud-services</key>
-	<array>
-		<string>CloudKit</string>
-	</array>
 </dict>
 </plist>
