@@ -1,0 +1,51 @@
+name: tmp-launch-crash
+on:
+  push: { branches: [ci/launch-crash] }
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - run: best="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; xcodebuild -version; brew install xcodegen
+      - run: Tools/generate-klipy.sh
+      - name: Core tests
+        run: swift test --package-path Packages/KeyStoneCore 2>&1 | grep -E "error|✘|failed|passed|Test run|warning: unre" | tail -60; exit ${PIPESTATUS[0]}
+        shell: bash
+      - uses: actions/checkout@v7
+        if: always()
+        with: { repository: blaineam/ark, ref: paywall-engagement, path: _ark, persist-credentials: false }
+      - name: Suite project is signed with the Suite entitlements
+        if: always()
+        run: |
+          mkdir -p "$RUNNER_TEMP/in"; echo '{}' > "$RUNNER_TEMP/in/r.json"
+          curl -fsSL https://www.apple.com/certificateauthority/AppleRootCA-G3.cer -o "$RUNNER_TEMP/in/AppleRootCA-G3.cer"
+          mv _ark "$RUNNER_TEMP/ark"
+          MILLER_SUITE_PATH="$RUNNER_TEMP/ark/MillerSuite" MILLER_SUITE_REGISTRY="$RUNNER_TEMP/in/r.json" MILLER_SUITE_ROOT_CERT="$RUNNER_TEMP/in/AppleRootCA-G3.cer" Tools/gen-suite-project.sh
+          git status --short; git diff App/KeyStoneSuite.entitlements; plutil -p App/KeyStoneSuite.entitlements; plutil -p App/KeyStone.entitlements
+          xcodebuild -project KeyStone.xcodeproj -target KeyStone -configuration Release -showBuildSettings 2>/dev/null | grep -E "CODE_SIGN_ENTITLEMENTS|SWIFT_ACTIVE_COMPILATION|MARKETING|CURRENT_PROJECT"
+      - name: Suite build for a device (Release)
+        if: always()
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild -project KeyStone.xcodeproj -scheme KeyStone -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee b.log | grep -E "error:|Suite entitlements|BUILD " | sort -u | head -40
+      - name: Suite app launches in the simulator
+        if: always()
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild -project KeyStone.xcodeproj -scheme KeyStone -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dds" CODE_SIGNING_ALLOWED=NO build 2>&1 | grep -E "error:|BUILD " | sort -u | head
+          dev=$(xcrun simctl list devices available | grep -m1 -E "iPhone 1[78] Pro \(" | grep -oE "[0-9A-F-]{36}"); xcrun simctl boot $dev; xcrun simctl bootstatus $dev
+          xcrun simctl install $dev "$RUNNER_TEMP/dds/Build/Products/Debug-iphonesimulator/KeyStone.app"; xcrun simctl launch $dev com.wemiller.keystone; sleep 20
+          xcrun simctl spawn $dev launchctl list | grep keystone
+      - name: Keyboard tests
+        if: always()
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodegen generate >/dev/null
+          dev=$(xcrun simctl list devices available | grep -m1 -E "iPhone 1[78] Pro \(" | grep -oE "[0-9A-F-]{36}")
+          xcodebuild test -project KeyStone.xcodeproj -scheme KeyStoneKeyboardTests -destination "id=$dev" -derivedDataPath "$RUNNER_TEMP/ddt" CODE_SIGNING_ALLOWED=NO 2>&1 | tee t.log | grep -E "error:|failed|Executed|TEST " | head -60

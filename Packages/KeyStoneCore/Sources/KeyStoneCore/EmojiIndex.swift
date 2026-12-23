@@ -15,6 +15,7 @@ public final class EmojiIndex: @unchecked Sendable {
     public let entries: [EmojiEntry]
     public let categories: [String]
     private let byKeyword: [String: [Int32]]
+    let families: [String: [EmojiGender: EmojiEntry]]
 
     public init(tsv: String) {
         var list: [EmojiEntry] = []
@@ -35,6 +36,7 @@ public final class EmojiIndex: @unchecked Sendable {
             }
         }
         byKeyword = map
+        families = Self.families(list)
     }
 
     public func entries(in category: String) -> [EmojiEntry] { entries.filter { $0.category == category } }

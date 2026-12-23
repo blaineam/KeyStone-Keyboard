@@ -53,6 +53,13 @@ final class Settings {
     var suggestions: Bool { get { b("suggestions") } set { set("suggestions", newValue) } }
     var nextWord: Bool { get { b("nextWord") } set { set("nextWord", newValue) } }
     var emojiSwaps: Bool { get { b("emojiSwaps") } set { set("emojiSwaps", newValue) } }
+    /// The gender suggested for emoji people the user has not picked one for yet.
+    var emojiGender: EmojiGender {
+        get { EmojiGender(rawValue: d.integer(forKey: "emojiGender")) ?? .neutral }
+        set { d.set(newValue.rawValue, forKey: "emojiGender"); onChange?() }
+    }
+    /// Set once the emoji used before this version have been learned from, so "Forget everything learned" stays forgotten.
+    var emojiGenderSeeded: Bool { get { b("emojiGenderSeeded") } set { d.set(newValue, forKey: "emojiGenderSeeded") } }
     var swipeTyping: Bool { get { b("swipeTyping") } set { set("swipeTyping", newValue) } }
     var doubleSpacePeriod: Bool { get { b("doubleSpacePeriod") } set { set("doubleSpacePeriod", newValue) } }
     var developerPage: Bool { get { b("developerPage") } set { set("developerPage", newValue) } }

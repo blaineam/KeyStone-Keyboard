@@ -421,14 +421,14 @@ extension KeyboardViewController {
         p.onClose = { [weak self] in self?.dismissPanel() }
         p.onSearch = { [weak self] in self?.dismissPanel(); self?.showEmojiSearch() }
         p.onDelete = { [weak self] in self?.gridDelete() }
-        p.onInsert = { [weak self] e in self?.gridTick(); self?.insertFromPanel(e); self?.remember(emoji: e) }
+        p.onInsert = { [weak self] e in self?.gridTick(); self?.insertFromPanel(e); self?.picked(emoji: e) }
         present(p, minHeight: panelMinHeight)
     }
     func showEmojiSearch() {
         guard let emojiIndex else { return }
         let p = EmojiSearchPanel(index: emojiIndex, recents: Settings.shared.recentEmoji)
         p.onClose = { [weak self] in self?.dismissTopPanel(); self?.showEmojiPanel() }
-        p.onInsert = { [weak self] e in self?.gridTick(); self?.insertFromPanel(e); self?.remember(emoji: e) }
+        p.onInsert = { [weak self] e in self?.gridTick(); self?.insertFromPanel(e); self?.picked(emoji: e) }
         p.onLayoutRequest = { [weak self, weak p] expanded in self?.setTopPanelExpanded(expanded); p?.setExpanded(expanded) }
         sink = p
         presentTop(p)

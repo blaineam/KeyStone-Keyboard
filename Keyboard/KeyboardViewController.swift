@@ -207,6 +207,11 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
             let loaded = await Task.detached(priority: .userInitiated) { Self.loadResources(userURL: url) }.value
             guard let self, let (engine, decoder, emoji) = loaded else { return }
             self.engine = engine; self.decoder = decoder; self.emojiIndex = emoji
+            engine.emojiGender = self.settings.emojiGender
+            if !self.settings.emojiGenderSeeded {
+                self.settings.emojiGenderSeeded = true
+                engine.learnGenders(fromRecents: self.settings.recentEmoji); self.saveLearning()
+            }
             self.refreshState()
             self.loadSystemLexicon()
         }
@@ -434,7 +439,7 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     /// The system's own style for the keyboard window, which our override on the view does not touch. A change here means the
     /// system switched between light and dark while the keyboard was alive.
     private var lastWindowStyle: UIUserInterfaceStyle?
-    private func settingsChanged() { refreshAppearance(); rebuildKeys(animated: true); refreshState() }
+    private func settingsChanged() { engineLock.lock(); engine?.emojiGender = settings.emojiGender; engineLock.unlock(); refreshAppearance(); rebuildKeys(animated: true); refreshState() }
 
     /// A swipe up opens the number row one step (digits in the toolbar space, then digits plus toolbar); a swipe down closes it.
     func stepNumberRow(down: Bool) {
@@ -804,10 +809,17 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         case .emoji:
             replaceBeforeCursor(token, with: s.text + " "); lastAutocorrect = nil; remember(emoji: s.text)
         case .shortcode:
-            replaceBeforeCursor(token, with: s.text); lastAutocorrect = nil; remember(emoji: s.text)
+            replaceBeforeCursor(token, with: s.text); lastAutocorrect = nil; picked(emoji: s.text)
         }
         if shift == .once { shift = .off; autoShifted = false; applyShiftToKeys() }
         refreshState()
+    }
+    /// An emoji the user chose among others, unlike one accepted from the bar: this is what teaches which gender they use.
+    func picked(emoji: String) {
+        remember(emoji: emoji)
+        guard let engine, emojiIndex?.gender(of: emoji) != nil else { return }
+        engineLock.lock(); engine.observe(pickedEmoji: emoji); engineLock.unlock()
+        saveLearning()
     }
     func remember(emoji: String) { settings.recentEmoji = [emoji] + settings.recentEmoji.filter { $0 != emoji } }
 
