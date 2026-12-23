@@ -9,10 +9,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - run: best="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; xcodebuild -version; brew install xcodegen
+      - run: |
+          best="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"; sudo xcode-select -s "$best/Contents/Developer"; xcodebuild -version; brew install xcodegen
       - run: Tools/generate-klipy.sh
       - name: Core tests
-        run: swift test --package-path Packages/KeyStoneCore 2>&1 | grep -E "error|✘|failed|passed|Test run|warning: unre" | tail -60; exit ${PIPESTATUS[0]}
+        run: |
+          set -o pipefail
+          swift test --package-path Packages/KeyStoneCore 2>&1 | tee c.log | grep -E "error|✘|failed|Test run" | tail -60
         shell: bash
       - uses: actions/checkout@v7
         if: always()
