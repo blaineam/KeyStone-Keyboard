@@ -379,3 +379,28 @@ final class NumberRowTouchTests: KeyboardTestCase {
         XCTAssertEqual(text, "5mins 10pts ")
     }
 }
+
+/// Picking an emoji's gender once is enough for the bar to suggest it that way, and accepting a suggestion teaches nothing.
+final class EmojiGenderTypingTests: KeyboardTestCase {
+    override func setUp() async throws {
+        for k in ["emojiGender", "recentEmoji"] { UserDefaults.standard.removeObject(forKey: k) }
+        UserDefaults.standard.set(true, forKey: "emojiGenderSeeded")
+        try await super.setUp()
+    }
+    private func suggested(_ word: String) -> String? { kb.engine?.suggest(for: word).slots.first { $0.kind == .emoji }?.text }
+
+    func testAPickIsSuggestedFromThenOn() {
+        XCTAssertEqual(suggested("shrug"), "🤷")
+        kb.remember(emoji: "🤷‍♂️")
+        XCTAssertEqual(suggested("shrug"), "🤷", "accepting a suggestion is not a choice")
+        kb.picked(emoji: "🤷‍♂️")
+        XCTAssertEqual(suggested("shrug"), "🤷‍♂️")
+        XCTAssertEqual(suggested("facepalm"), "🤦")
+    }
+    func testTheSettingAppliesAtOnce() {
+        Settings.shared.emojiGender = .woman
+        XCTAssertEqual(suggested("facepalm"), "🤦‍♀️")
+        Settings.shared.emojiGender = .neutral
+        XCTAssertEqual(suggested("facepalm"), "🤦")
+    }
+}

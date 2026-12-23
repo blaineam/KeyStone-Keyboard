@@ -142,6 +142,85 @@ private func realEmoji() throws -> EmojiIndex {
     }
 }
 
+/// Emoji of people are suggested in the gender the user picks for them, one emoji at a time.
+@Suite struct EmojiGenderTests {
+    private func engine(_ user: UserLexicon = UserLexicon()) throws -> SuggestionEngine {
+        SuggestionEngine(lexicon: try realLexicon(), user: user, emoji: try realEmoji())
+    }
+    private func emoji(_ e: SuggestionEngine, _ word: String) -> String? { e.suggest(for: word).slots.first { $0.kind == .emoji }?.text }
+
+    @Test func familiesHoldTheSamePersonInEveryGender() throws {
+        let i = try realEmoji()
+        for (e, family, gender) in [("🤷", "🤷", EmojiGender.neutral), ("🤷‍♀️", "🤷", .woman), ("🤷🏽‍♂️", "🤷", .man), ("👩‍🏫", "🧑‍🏫", .woman), ("👨🏿‍💻", "🧑‍💻", .man),
+                                    ("🕵️‍♂️", "🕵", .man), ("🤴", "🫅", .man), ("🎅", "🧑‍🎄", .man), ("💃", "🕺", .woman)] {
+            let g = i.gender(of: e)
+            #expect(g?.family == family && g?.gender == gender, "\(e): \(String(describing: g))")
+        }
+        for e in ["😀", "🍕", "👨‍👩‍👧", "👩‍👦", "👫", "👭", "♂️", "🧕", "👩‍❤️‍👨"] { #expect(i.gender(of: e) == nil, "\(e)") }
+    }
+    @Test func nothingChangesUntilTheUserPicks() throws {
+        let e = try engine()
+        #expect(emoji(e, "shrug") == "🤷")
+        #expect(emoji(e, "teacher") == "🧑‍🏫")
+    }
+    @Test func onePickIsLearnedForThatEmojiAlone() throws {
+        let e = try engine()
+        e.observe(pickedEmoji: "🤷‍♂️"); e.observe(pickedEmoji: "🤦‍♀️")
+        #expect(emoji(e, "shrug") == "🤷‍♂️")
+        #expect(emoji(e, "facepalm") == "🤦‍♀️")
+        #expect(emoji(e, "teacher") == "🧑‍🏫")
+        #expect(emoji(e, "pizza") == "🍕")
+    }
+    @Test func aSettledHabitOutlastsAStrayPickAndStillChanges() throws {
+        let e = try engine()
+        for _ in 0..<5 { e.observe(pickedEmoji: "🤷‍♂️") }
+        e.observe(pickedEmoji: "🤷‍♀️")
+        #expect(emoji(e, "shrug") == "🤷‍♂️")
+        for _ in 0..<2 { e.observe(pickedEmoji: "🤷‍♀️") }
+        #expect(emoji(e, "shrug") == "🤷‍♀️")
+        for _ in 0..<3 { e.observe(pickedEmoji: "🤷") }
+        #expect(emoji(e, "shrug") == "🤷")
+    }
+    @Test func theSettingCoversEmojiNotPickedYet() throws {
+        let e = try engine()
+        e.emojiGender = .woman
+        e.observe(pickedEmoji: "🤷‍♂️")
+        #expect(emoji(e, "shrug") == "🤷‍♂️")
+        #expect(emoji(e, "facepalm") == "🤦‍♀️")
+        #expect(emoji(e, "teacher") == "👩‍🏫")
+        e.observe(pickedEmoji: "🧑‍🏫")
+        #expect(emoji(e, "teacher") == "🧑‍🏫")
+        e.emojiGender = .man
+        #expect(emoji(e, "dance") == "🕺")
+    }
+    /// A word that names a gender keeps it, whatever the user usually picks.
+    @Test func aGenderedWordKeepsItsGender() throws {
+        let e = try engine()
+        e.emojiGender = .man
+        for (w, want) in [("queen", "👸"), ("princess", "👸"), ("grandma", "👵"), ("mermaid", "🧜‍♀️"), ("woman", "👩"), ("girl", "👧"), ("person", "🧑")] { #expect(emoji(e, w) == want, "\(w)") }
+        e.emojiGender = .woman
+        for (w, want) in [("prince", "🤴"), ("grandpa", "👴"), ("man", "👨"), ("boy", "👦")] { #expect(emoji(e, w) == want, "\(w)") }
+    }
+    @Test func shortcodesPutTheUsualGenderFirst() throws {
+        let e = try engine()
+        #expect(e.suggest(for: ":shrug").slots.map(\.text) == ["🤷", "🤷‍♂️", "🤷‍♀️"])
+        e.observe(pickedEmoji: "🤷‍♀️")
+        #expect(e.suggest(for: ":shrug").slots.map(\.text) == ["🤷‍♀️", "🤷", "🤷‍♂️"])
+    }
+    /// Emoji used before this version count, but a neutral one may only have been accepted because nothing else was offered.
+    @Test func recentsAreLearnedNewestLast() throws {
+        let e = try engine()
+        e.learnGenders(fromRecents: ["🤷", "🤷‍♂️", "🍕", "🤷‍♀️", "🤦"])
+        #expect(emoji(e, "shrug") == "🤷‍♂️")
+        #expect(e.user.pickedGender(family: "🤦") == nil)
+    }
+    @Test func picksAreSavedAndOlderFilesStillLoad() throws {
+        var u = UserLexicon(); u.notePick(family: "🤷", gender: .man)
+        #expect(try JSONDecoder().decode(UserLexicon.self, from: JSONEncoder().encode(u)).pickedGender(family: "🤷") == .man)
+        #expect(try JSONDecoder().decode(UserLexicon.self, from: Data(#"{"counts":{"hi":2}}"#.utf8)).emojiGenders.isEmpty)
+    }
+}
+
 @Suite struct HistoryTests {
     @Test func undoRedoAndCoalescing() {
         var h = EditHistory()

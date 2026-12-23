@@ -141,6 +141,15 @@ final class SettingsPanel: UIView {
         content.addArrangedSubview(pad(tn))
         header("Typing")
         toggle("Autocorrect", \.autocorrect); toggle("Word suggestions", \.suggestions); toggle("Next-word predictions", \.nextWord); toggle("Emoji suggestions", \.emojiSwaps)
+        let eg = UISegmentedControl(items: ["🧑", "👩", "👨"])
+        for (i, name) in ["Neutral", "Woman", "Man"].enumerated() { eg.setImage(Self.emojiImage(eg.titleForSegment(at: i) ?? "", name), forSegmentAt: i) }
+        eg.selectedSegmentIndex = s.emojiGender.rawValue
+        eg.accessibilityLabel = "emojiGender"
+        eg.addAction(UIAction { [weak self, weak eg] _ in self?.s.emojiGender = EmojiGender(rawValue: eg?.selectedSegmentIndex ?? 0) ?? .neutral }, for: .valueChanged)
+        row(label("Suggest emoji people as"), eg)
+        let en = UILabel(); en.font = .systemFont(ofSize: 12); en.textColor = .secondaryLabel; en.numberOfLines = 0
+        en.text = "KeyStone learns the one you use for each emoji: pick it once from the emoji menu and it is suggested from then on. This choice is for emoji you haven't picked yet."
+        content.addArrangedSubview(pad(en))
         toggle("Auto-capitalization", \.autoCap); toggle("Double-space for period", \.doubleSpacePeriod); toggle("Swipe typing", \.swipeTyping)
         header("Feel")
         toggle("Haptic feedback" + (hasFullAccess ? "" : " (needs Full Access)"), \.haptics); toggle("Key click sound", \.keyClick)
@@ -202,6 +211,13 @@ final class SettingsPanel: UIView {
         content.addArrangedSubview(pad(reset))
     }
 
+    /// An emoji as a segment image, so VoiceOver reads the choice and not the picture.
+    private static func emojiImage(_ e: String, _ name: String) -> UIImage {
+        let t = NSAttributedString(string: e, attributes: [.font: UIFont.systemFont(ofSize: 20)]), size = t.size()
+        let i = UIGraphicsImageRenderer(size: size).image { _ in t.draw(at: .zero) }.withRenderingMode(.alwaysOriginal)
+        i.accessibilityLabel = name
+        return i
+    }
     private func header(_ t: String) {
         let l = UILabel(); l.text = t.uppercased(); l.font = .systemFont(ofSize: 12, weight: .semibold); l.textColor = .secondaryLabel
         let v = pad(l); v.layoutMargins = UIEdgeInsets(top: 14, left: 0, bottom: 4, right: 0); content.addArrangedSubview(v)

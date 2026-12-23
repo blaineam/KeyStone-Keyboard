@@ -73,6 +73,8 @@ public final class SuggestionEngine: @unchecked Sendable {
     public let lexicon: Lexicon
     public var user: UserLexicon
     public let emoji: EmojiIndex?
+    /// The gender to suggest for emoji the user has not picked one for yet. What they pick always goes first.
+    public var emojiGender: EmojiGender = .neutral
     /// Proper capitalisation, contractions and the user's text replacements.
     public var proper: ProperForms
     /// Which words usually follow a word, for predictions after a space.
@@ -90,6 +92,19 @@ public final class SuggestionEngine: @unchecked Sendable {
     }
 
     // MARK: Learning and prediction
+
+    /// The user picked an emoji themselves, so its gender is the one to suggest from now on. Emoji without a gender teach nothing.
+    public func observe(pickedEmoji e: String) {
+        if let g = emoji?.gender(of: e) { user.notePick(family: g.family, gender: g.gender) }
+    }
+    /// What the user picked for this family, else the setting. Neutral from the setting changes nothing: it is what the list starts with.
+    func wantedGender(family: String) -> EmojiGender? {
+        user.pickedGender(family: family) ?? (emojiGender == .neutral ? nil : emojiGender)
+    }
+    /// Starts from the emoji already used: a woman or a man among them was chosen, while a neutral one may only have been accepted.
+    public func learnGenders(fromRecents recents: [String]) {
+        for e in recents.reversed() where emoji?.gender(of: e).map({ $0.gender != .neutral }) ?? false { observe(pickedEmoji: e) }
+    }
 
     /// The word before the one being typed, and whether a new sentence starts here. `text` is everything before the current word.
     public static func context(before text: String) -> (previous: String?, sentenceStart: Bool) {
@@ -197,8 +212,13 @@ public final class SuggestionEngine: @unchecked Sendable {
         guard !token.isEmpty else { return SuggestionResult() }
         let touches = tuning.spatial && touches?.count == token.count ? touches : nil
         if token.hasPrefix(":"), token.count >= 3, let emoji {
-            let hits = emoji.search(prefix: token, limit: 3).map { Suggestion($0.emoji, .shortcode) }
-            return SuggestionResult(slots: hits, autocorrect: nil)
+            var hits = emoji.search(prefix: token, limit: 24)
+            // The gender the user goes by comes first; the others stay beside it.
+            if let first = hits.first, let own = emoji.gender(of: first.emoji), let want = wantedGender(family: own.family),
+               let i = hits.firstIndex(where: { emoji.gender(of: $0.emoji).map { $0.family == own.family && $0.gender == want } ?? false }) {
+                hits.insert(hits.remove(at: i), at: 0)
+            }
+            return SuggestionResult(slots: hits.prefix(3).map { Suggestion($0.emoji, .shortcode) }, autocorrect: nil)
         }
         let lower = token.lowercased()
         let known = isKnown(lower)
@@ -267,7 +287,8 @@ public final class SuggestionEngine: @unchecked Sendable {
             slots = [Suggestion(token, .typed)]
             for c in comps.prefix(2) { slots.append(Suggestion(display(c.word, like: token), .word)) }
         }
-        if emojiSwaps, let hit = emoji?.suggest(forWord: lower, limit: 1).first {
+        if emojiSwaps, let emoji, let first = emoji.suggest(forWord: lower, limit: 1).first {
+            let hit = emoji.suited(first, word: lower, wanted: wantedGender(family:))
             if slots.count >= 3 { slots[2] = Suggestion(hit.emoji, .emoji) } else { slots.append(Suggestion(hit.emoji, .emoji)) }
         }
         return SuggestionResult(slots: slots, autocorrect: auto)
