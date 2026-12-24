@@ -12,6 +12,16 @@ packages:
     path: ${MILLER_SUITE_PATH}
 targets:
   KeyStone:
+    # Target-level, not settings.base: project.yml's own `entitlements:` wins over base settings, which left Suite builds signed
+    # without the iCloud container (CKContainer trap at launch, TestFlight 1.0.3 (74)).
+    entitlements:
+      path: App/KeyStoneSuite.entitlements
+      # xcodegen writes this file from `properties` on every generate, so the Suite keys must live here or they are wiped. Arrays from project.yml are appended to, not replaced.
+      properties:
+        keychain-access-groups:
+          - "$(AppIdentifierPrefix)com.blainemiller.suite.entitlement"   # appended to project.yml's own group
+        com.apple.developer.icloud-container-identifiers: ["iCloud.com.blainemiller.suite"]
+        com.apple.developer.icloud-services: ["CloudKit"]
     dependencies:
       - package: MillerSuite
     sources:
@@ -19,6 +29,3 @@ targets:
         buildPhase: resources
       - path: .suite-inputs/AppleRootCA-G3.cer
         buildPhase: resources
-    settings:
-      base:
-        CODE_SIGN_ENTITLEMENTS: App/KeyStoneSuite.entitlements
