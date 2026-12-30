@@ -359,7 +359,7 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         grid.letterRowOffset = (page == .letters && settings.showsNumberRow && !isNumericPad && topPanel == nil) ? 1 : 0
         for r in rows { for k in r.1 { k.twoTone = settings.twoTone } }
         grid.setRows(rows.map { (indent: $0.0, keys: $0.1) })
-        barHeight.constant = topPanel != nil ? (topPanel is GifPanel ? (compact ? 96 : 134) : (compact ? 76 : 100)) : (isPad ? 52 : (compact ? 32 : 44))
+        barHeight.constant = topPanel != nil ? (topPanel is GifPanel || topPanel is ClipEditorPanel ? (compact ? 96 : 134) : (compact ? 76 : 100)) : (isPad ? 52 : (compact ? 32 : 44))
         bar.setHandleVisible(settings.numberRowMode == .swipe)
         applyTools()
         let total = max(barHeight.constant + CGFloat(rows.count) * rowHeight + 6, panel != nil ? panelMinHeight : 0)   // panels keep their height when settings change under them
@@ -717,7 +717,11 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     // MARK: Typing
 
     private func typeText(_ s: String) {
-        if let sink { sink.sinkType(s.lowercased()); return }
+        if let sink {
+            sink.sinkType(sink.preservesCase ? s : s.lowercased())
+            if sink.preservesCase, shift == .once { shift = .off; autoShifted = false; applyShiftToKeys() }
+            return
+        }
         swipeAlternatives = nil
         if !(s.count == 1 && (s.first!.isLetter || s == "'" || s == "’")) { tokenEdited = false }
         let isLetter = s.count == 1 && (s.first!.isLetter || s == "'" || s == "’")
@@ -912,11 +916,16 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     }
     private let cursorImpact = UIImpactFeedbackGenerator(style: .medium)
     func gridCursorMode(active: Bool) { if active, settings.haptics { cursorImpact.impactOccurred() } }
-    func gridMoveCursor(by n: Int) { moveCursor( n); lastAutocorrect = nil; swipeAlternatives = nil; scheduleSuggestions() }
+    func gridMoveCursor(by n: Int) { if let sink { sink.sinkMoveCaret(by: n); return }; moveCursor( n); lastAutocorrect = nil; swipeAlternatives = nil; scheduleSuggestions() }
 
     func gridSwipe(unitPath: [CGPoint]) {
         guard let decoder else { return }
-        if let sink, let w = decoder.decode(unitPath.map { SwipePoint(x: Double($0.x), y: Double($0.y)) }, limit: 1).first?.word { sink.sinkType(w); return }
+        if let sink, let w = decoder.decode(unitPath.map { SwipePoint(x: Double($0.x), y: Double($0.y)) }, limit: 1).first?.word {
+            let keepCase = sink.preservesCase && shift != .off
+            sink.sinkType(keepCase ? w.prefix(1).uppercased() + w.dropFirst() : w)
+            if keepCase, shift == .once { shift = .off; autoShifted = false; applyShiftToKeys() }
+            return
+        }
         let results = decoder.decode(unitPath.map { SwipePoint(x: Double($0.x), y: Double($0.y)) }, limit: 5)
         guard let top = results.first else { return }
         func styled(_ w: String) -> String { engine?.display(w, like: shift != .off ? "Aa" : "a") ?? (shift != .off ? w.prefix(1).uppercased() + w.dropFirst() : w) }
