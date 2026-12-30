@@ -42,9 +42,19 @@ export default {
       description: 'iOS build gate (app + keyboard extension)',
     },
 
+    // The Miller Suite project signs with the Suite entitlements and only uses CloudKit when they carry iCloud. A mismatch traps at
+    // launch on a real iPhone and nowhere else (1.0.3 build 74). Generates the project in a temp copy; needs only xcodegen.
+    'suite-entitlements': {
+      type: 'cmd',
+      cmd: 'sh',
+      args: ['Tools/test-suite-entitlements.sh'],
+      description: 'Suite build: signed entitlements match the code (CloudKit launch trap)',
+      tags: ['regression'],
+    },
+
     // NOTE: UITests/ (KeyboardProbeTests, PaywallLayoutTests) drive the real keyboard through Settings and are capture and
     // probe rigs with few assertions. They are not declared here because `soren run KeyStone` runs every declared suite.
   },
 
-  release: { requireGreen: ['core', 'keyboard', 'ios'] },
+  release: { requireGreen: ['core', 'keyboard', 'ios', 'suite-entitlements'] },
 };
