@@ -131,6 +131,41 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertEqual(pinnedTexts(store()), ["c", "b"])
     }
 
+    // MARK: Moving any entry
+
+    func testMoveRecentEntryAmongRecentOnesPersists() {
+        let s = seeded()                                    // a, b, c pinned, then recent-new, recent-old
+        XCTAssertTrue(s.move(from: 4, to: 3))
+        XCTAssertEqual(texts(store()), ["a", "b", "c", "recent-old", "recent-new"])
+        XCTAssertEqual(store().pinnedCount, 3)
+    }
+
+    func testMoveRecentEntryAmongPinnedOnesPinsItThere() {
+        let s = seeded()
+        XCTAssertTrue(s.move(from: 3, to: 1))
+        XCTAssertEqual(pinnedTexts(store()), ["a", "recent-new", "b", "c"])
+        XCTAssertEqual(texts(store()).last, "recent-old")
+    }
+
+    func testMoveRecentEntryRightBelowThePinnedOnesStaysRecent() {
+        let s = seeded()
+        XCTAssertTrue(s.move(from: 4, to: 3))
+        XCTAssertFalse(s.items[3].pinned)
+    }
+
+    func testMovePinnedEntryPastThePinnedOnesStopsAtTheLastPinnedRow() {
+        let s = seeded()
+        XCTAssertTrue(s.move(from: 0, to: 4))
+        XCTAssertEqual(pinnedTexts(store()), ["b", "c", "a"])
+        XCTAssertEqual(store().pinnedCount, 3)
+    }
+
+    func testMoveRejectsRowsOutsideTheList() {
+        let s = seeded(), before = texts(seeded())
+        XCTAssertFalse(s.move(from: 0, to: 9)); XCTAssertFalse(s.move(from: -1, to: 0)); XCTAssertFalse(s.move(from: 9, to: 0))
+        XCTAssertEqual(texts(s), before)
+    }
+
     // MARK: Backward compatibility
 
     func testReadsClipboardFileWrittenByEarlierVersion() throws {
@@ -173,7 +208,7 @@ final class ClipboardStoreTests: XCTestCase {
     func testClipboardStringsAreTranslatedInAllNineLanguages() throws {
         let bundle = Bundle(for: ClipboardStoreTests.self)
         let keys = ["Swipe left on individual entries to pin, edit, or delete them.",
-                    "Touch and hold a pinned entry to drag it into a new order.",
+                    "Drag an entry by its handle, or touch and hold it, to change the order.", "Move Up", "Move Down",
                     "Edit", "Edit Clip", "Save", "Cancel", "A clip can't be empty."]
         for lang in ["en", "de", "es", "fr", "it", "ja", "ko", "pt-BR", "zh-Hans"] {
             let path = try XCTUnwrap(bundle.path(forResource: lang, ofType: "lproj"), "missing \(lang)")

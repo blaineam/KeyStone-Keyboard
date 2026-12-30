@@ -54,6 +54,8 @@ export default {
 
     // NOTE: UITests/ (KeyboardProbeTests, PaywallLayoutTests) drive the real keyboard through Settings and are capture and
     // probe rigs with few assertions. They are not declared here because `soren run KeyStone` runs every declared suite.
+    // The exception is ClipboardDragTests, which drags entries in the real keyboard and asserts the saved order. GitHub runs it on
+    // every change to the keyboard (.github/workflows/keyboard.yml); Tools/test-clipboard-drag.sh runs the same thing by hand.
   },
 
   release: { requireGreen: ['core', 'keyboard', 'ios', 'suite-entitlements'] },

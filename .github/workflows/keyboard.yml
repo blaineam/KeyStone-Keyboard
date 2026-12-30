@@ -1,0 +1,44 @@
+name: Keyboard
+# The keyboard's own tests, only when something they cover changes: its logic on a fake text field, then clipboard entries dragged by
+# a finger in the real keyboard on a simulator.
+on:
+  push:
+    branches-ignore: [main, "tmp/**"]
+    paths: &covered ["Keyboard/**", "KeyboardTests/**", "UITests/ClipboardDragTests.swift", "Tools/test-clipboard-drag.sh", "project.yml", ".github/workflows/keyboard.yml"]
+  pull_request:
+    paths: *covered
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: keyboard-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  logic:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - run: brew install xcodegen && Tools/generate-klipy.sh && xcodegen generate
+      - name: Keyboard logic tests
+        run: |
+          set -o pipefail
+          xcodebuild test -project KeyStone.xcodeproj -scheme KeyStoneKeyboardTests -destination "platform=iOS Simulator,name=iPhone 17 Pro" \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/logic.log" | grep -E "error:|failed|Executed|TEST "
+  drag:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - run: brew install xcodegen
+      - name: Drag clipboard entries in the real keyboard
+        env: { OUT: "${{ runner.temp }}/out" }
+        run: mkdir -p "$OUT" && Tools/test-clipboard-drag.sh
+      - name: Screenshots
+        if: always()
+        run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/out/clipboard-drag.xcresult" --output-path "$RUNNER_TEMP/out/shots"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with: { name: drag-screenshots, path: "${{ runner.temp }}/out/shots", retention-days: 7 }

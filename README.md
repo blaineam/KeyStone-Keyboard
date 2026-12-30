@@ -31,7 +31,8 @@ An optional one-time purchase that funds the project: extra themes, a custom the
 
 ## Tests
 ```bash
-swift test --package-path Packages/KeyStoneCore
+swift test --package-path Packages/KeyStoneCore      # typing engine
+Tools/test-clipboard-drag.sh                         # drags clipboard entries in the real keyboard on a simulator
 ```
 
 ## Licence

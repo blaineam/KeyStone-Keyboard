@@ -845,8 +845,9 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
 
     var swipeTypingEnabled: Bool { settings.swipeTyping && !isPlainField && page == .letters && decoder != nil && panel == nil }
 
+    func hapticTick() { if settings.haptics { impact.impactOccurred(intensity: 0.7); impact.prepare() } }
     func gridTick() {
-        if settings.haptics { impact.impactOccurred(intensity: 0.7); impact.prepare() }
+        hapticTick()
         if settings.keyClick { UIDevice.current.playInputClick() }
     }
 

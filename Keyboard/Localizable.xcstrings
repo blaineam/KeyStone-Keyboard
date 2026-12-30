@@ -697,60 +697,176 @@
         }
       }
     },
-    "Touch and hold a pinned entry to drag it into a new order.": {
+    "Drag an entry by its handle, or touch and hold it, to change the order.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Touch and hold a pinned entry to drag it into a new order."
+            "value": "Drag an entry by its handle, or touch and hold it, to change the order."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Halte einen angehefteten Eintrag gedrückt, um ihn an eine neue Position zu ziehen."
+            "value": "Ziehe einen Eintrag am Griff oder halte ihn gedrückt, um die Reihenfolge zu ändern."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mantén pulsada una entrada fijada para arrastrarla a otra posición."
+            "value": "Arrastra una entrada por el asa, o mantenla pulsada, para cambiar el orden."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Touchez et maintenez une entrée épinglée pour la faire glisser vers une nouvelle position."
+            "value": "Faites glisser une entrée par sa poignée, ou maintenez-la enfoncée, pour changer l’ordre."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tocca e tieni premuta una voce fissata per trascinarla in una nuova posizione."
+            "value": "Trascina una voce dalla maniglia, o tienila premuta, per cambiare l’ordine."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ピン留めした項目を長押しすると、ドラッグして並べ替えられます。"
+            "value": "ハンドルをドラッグするか、項目を長押しして並べ替えられます。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "고정한 항목을 길게 누른 뒤 드래그하면 순서를 바꿀 수 있습니다."
+            "value": "핸들을 드래그하거나 항목을 길게 눌러 순서를 바꿀 수 있습니다."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Toque e segure um item fixado para arrastá-lo para uma nova posição."
+            "value": "Arraste um item pela alça, ou toque e segure nele, para mudar a ordem."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "按住已置顶的条目并拖动，即可调整顺序。"
+            "value": "拖动条目右侧的手柄，或按住条目，即可调整顺序。"
+          }
+        }
+      }
+    },
+    "Move Up": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Up"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nach oben bewegen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subir"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Monter"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sposta su"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上に移動"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "위로 이동"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mover para cima"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上移"
+          }
+        }
+      }
+    },
+    "Move Down": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Down"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nach unten bewegen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bajar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Descendre"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sposta giù"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下に移動"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "아래로 이동"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mover para baixo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下移"
           }
         }
       }

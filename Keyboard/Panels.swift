@@ -264,6 +264,20 @@ final class ClipboardStore {
     func remove(_ i: Int) { guard items.indices.contains(i) else { return }; items.remove(at: i); save() }
     func clearUnpinned() { items.removeAll { !$0.pinned }; save() }
 
+    /// Moves an entry to another row and saves the new order. A pinned entry stays among the pinned ones, as far down as the last
+    /// of them. A recent one moves anywhere: at a row that belongs to the pinned entries it becomes pinned there.
+    @discardableResult
+    func move(from source: Int, to destination: Int) -> Bool {
+        guard items.indices.contains(source), items.indices.contains(destination) else { return false }
+        if items[source].pinned { return movePinned(from: source, to: min(destination, pinnedCount - 1)) }
+        guard source != destination else { return true }
+        var item = items.remove(at: source)
+        item.pinned = destination < pinnedCount
+        items.insert(item, at: destination)
+        save()
+        return true
+    }
+
     /// Moves a pinned entry from one pinned row to another (both indexes within 0..<pinnedCount) and saves the new order.
     @discardableResult
     func movePinned(from source: Int, to destination: Int) -> Bool {
@@ -309,27 +323,37 @@ final class ClipboardStore {
     }
 }
 
-final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, UITableViewDragDelegate, UITableViewDropDelegate {
+final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, UIGestureRecognizerDelegate {
     var onInsert: ((String) -> Void)?
     var onClose: (() -> Void)?
     /// Asks the keyboard to open the editor for the entry at this index.
     var onEdit: ((Int) -> Void)?
+    /// Called when an entry is picked up and each time it passes another one.
+    var onDragTick: (() -> Void)?
     private let store: ClipboardStore
-    private let table = UITableView(frame: .zero, style: .plain)
+    /// What the list shows. Follows the finger while an entry is being dragged; the store hears about it when the finger lifts.
+    private(set) var rows: [ClipItem] = []
+    let table = UITableView(frame: .zero, style: .plain)
     private let empty = UILabel()
     private let hint = UILabel()
 
     init(store: ClipboardStore, hasFullAccess: Bool) {
         self.store = store
         super.init(frame: .zero)
-        let clear = PanelHeader.textButton(clipText("Clear")) { [weak self] in self?.store.clearUnpinned(); self?.reload() }
+        let clear = PanelHeader.textButton(clipText("Clear")) { [weak self] in self?.cancelDrag(); self?.store.clearUnpinned(); self?.reload() }
         let header = PanelHeader(title: clipText("Clipboard"), actions: [clear], done: { [weak self] in self?.onClose?() })
         for v in [header, table, empty] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         table.dataSource = self; table.delegate = self; table.backgroundColor = .clear; table.separatorStyle = .none
         table.rowHeight = UITableView.automaticDimension; table.estimatedRowHeight = 52
         table.contentInset = UIEdgeInsets(top: 2, left: 0, bottom: 8, right: 0)
         table.register(ClipCell.self, forCellReuseIdentifier: "c")
-        table.dragDelegate = self; table.dropDelegate = self; table.dragInteractionEnabled = true
+        // UITableView's own drag and drop never starts inside a keyboard extension: the touch falls through to the scroll view.
+        // These two gestures do the moving instead. Holding an entry picks it up; its handle picks it up as soon as it moves.
+        hold.minimumPressDuration = 0.35; hold.delegate = self
+        hold.addTarget(self, action: #selector(dragged(_:))); table.addGestureRecognizer(hold)
+        pull.maximumNumberOfTouches = 1; pull.delegate = self
+        pull.addTarget(self, action: #selector(dragged(_:))); table.addGestureRecognizer(pull)
+        table.panGestureRecognizer.require(toFail: pull)
         hint.numberOfLines = 0; hint.font = .systemFont(ofSize: 12); hint.textColor = .secondaryLabel; hint.textAlignment = .center
         empty.numberOfLines = 0; empty.textAlignment = .center; empty.font = .systemFont(ofSize: 15); empty.textColor = .secondaryLabel
         let kept = clipText("KeyStone keeps your last 30 copies on this device only.")
@@ -347,16 +371,22 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
     required init?(coder: NSCoder) { fatalError() }
 
     private func reload() {
+        rows = store.items
         table.reloadData()
-        empty.isHidden = !store.items.isEmpty
+        empty.isHidden = !rows.isEmpty
         updateHint()
+    }
+    /// Where the entry in this row sits in the store, which may have taken in a new copy since the list was drawn.
+    private func storeIndex(_ row: Int) -> Int? {
+        guard rows.indices.contains(row) else { return nil }
+        return store.items.firstIndex { $0.text == rows[row].text && $0.pinned == rows[row].pinned }
     }
     /// A quiet note above the entries: how long copies are kept, and how to manage them.
     private func updateHint() {
-        guard !store.items.isEmpty else { table.tableHeaderView = nil; return }
+        guard !rows.isEmpty else { table.tableHeaderView = nil; return }
         var lines = [clipText("KeyStone keeps your last 30 copies on this device only."),
                      clipText("Swipe left on individual entries to pin, edit, or delete them.")]
-        if store.pinnedCount > 1 { lines.append(clipText("Touch and hold a pinned entry to drag it into a new order.")) }
+        if rows.count > 1 { lines.append(clipText("Drag an entry by its handle, or touch and hold it, to change the order.")) }
         hint.text = lines.joined(separator: "\n")
         let width = table.bounds.width > 0 ? table.bounds.width : bounds.width
         let size = hint.sizeThatFits(CGSize(width: max(width - 48, 100), height: .greatestFiniteMagnitude))
@@ -369,80 +399,273 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
     private var lastHintWidth: CGFloat = 0
     override func layoutSubviews() {
         super.layoutSubviews()
-        if bounds.width != lastHintWidth { lastHintWidth = bounds.width; updateHint() }
+        if bounds.width != lastHintWidth { lastHintWidth = bounds.width; cancelDrag(); updateHint() }
     }
 
-    func tableView(_ t: UITableView, numberOfRowsInSection s: Int) -> Int { store.items.count }
+    func tableView(_ t: UITableView, numberOfRowsInSection s: Int) -> Int { rows.count }
     func tableView(_ t: UITableView, cellForRowAt ip: IndexPath) -> UITableViewCell {
         let c = t.dequeueReusableCell(withIdentifier: "c", for: ip) as! ClipCell
-        let item = store.items[ip.row]
-        c.set(text: item.text, pinned: item.pinned)
+        let item = rows[ip.row]
+        c.card.set(text: item.text, pinned: item.pinned, movable: rows.count > 1)
+        c.isLifted = lift?.row == ip.row
+        c.accessibilityCustomActions = moveActions(for: item)
         return c
     }
-    func tableView(_ t: UITableView, didSelectRowAt ip: IndexPath) { t.deselectRow(at: ip, animated: true); onInsert?(store.items[ip.row].text) }
+    func tableView(_ t: UITableView, didSelectRowAt ip: IndexPath) {
+        t.deselectRow(at: ip, animated: true)
+        guard lift == nil, rows.indices.contains(ip.row) else { return }
+        onInsert?(rows[ip.row].text)
+    }
     func tableView(_ t: UITableView, trailingSwipeActionsConfigurationForRowAt ip: IndexPath) -> UISwipeActionsConfiguration? {
-        guard store.items.indices.contains(ip.row) else { return nil }
-        let del = UIContextualAction(style: .destructive, title: clipText("Delete")) { [weak self] _, _, done in self?.store.remove(ip.row); self?.reload(); done(true) }
-        let edit = UIContextualAction(style: .normal, title: clipText("Edit")) { [weak self] _, _, done in done(true); self?.onEdit?(ip.row) }
+        guard lift == nil, rows.indices.contains(ip.row) else { return nil }
+        func act(_ change: @escaping (ClipboardPanel, Int) -> Void) -> UIContextualAction.Handler {
+            { [weak self] _, _, done in if let self, let i = self.storeIndex(ip.row) { change(self, i) }; self?.reload(); done(true) }
+        }
+        let del = UIContextualAction(style: .destructive, title: clipText("Delete"), handler: act { $0.store.remove($1) })
+        let edit = UIContextualAction(style: .normal, title: clipText("Edit")) { [weak self] _, _, done in done(true); if let self, let i = self.storeIndex(ip.row) { self.onEdit?(i) } }
         edit.backgroundColor = .systemGray
-        let pin = UIContextualAction(style: .normal, title: store.items[ip.row].pinned ? clipText("Unpin") : clipText("Pin")) { [weak self] _, _, done in self?.store.togglePin(ip.row); self?.reload(); done(true) }
+        let pinned = rows[ip.row].pinned
+        let pin = UIContextualAction(style: .normal, title: pinned ? clipText("Unpin") : clipText("Pin"), handler: act { $0.store.togglePin($1) })
         pin.backgroundColor = Theme.accent
         del.image = UIImage(systemName: "trash"); edit.image = UIImage(systemName: "pencil")
-        pin.image = UIImage(systemName: store.items[ip.row].pinned ? "pin.slash" : "pin")
+        pin.image = UIImage(systemName: pinned ? "pin.slash" : "pin")
         return UISwipeActionsConfiguration(actions: [del, edit, pin])
     }
 
-    // Drag and drop reorders pinned entries only.
-    func tableView(_ t: UITableView, itemsForBeginning session: UIDragSession, at ip: IndexPath) -> [UIDragItem] {
-        guard store.items.indices.contains(ip.row), store.items[ip.row].pinned else { return [] }
-        let item = UIDragItem(itemProvider: NSItemProvider())
-        item.localObject = ip.row
-        return [item]
+    // MARK: Changing the order
+
+    /// An entry in the air: the row it came from, the row it would land in, and the copy of it that follows the finger.
+    private struct Lift {
+        let item: ClipItem, source: Int
+        var row: Int
+        let view: LiftedClip
+        /// How far below the copy's top edge the finger is, and where the finger was when it picked the entry up.
+        let grab: CGFloat, start: CGFloat
+        var finger: CGFloat
     }
-    func tableView(_ t: UITableView, dropSessionDidUpdate session: UIDropSession, withDestinationIndexPath destination: IndexPath?) -> UITableViewDropProposal {
-        guard t.hasActiveDrag, session.localDragSession != nil else { return UITableViewDropProposal(operation: .cancel) }
-        if let d = destination, d.row > store.pinnedCount { return UITableViewDropProposal(operation: .forbidden) }
-        return UITableViewDropProposal(operation: .move, intent: .insertAtDestinationIndexPath)
+    private var lift: Lift?
+    var isDragging: Bool { lift != nil }
+    private let hold = UILongPressGestureRecognizer(), pull = UIPanGestureRecognizer()
+    private var landed = CGPoint.zero
+    private var edgeScroll: CADisplayLink?
+    /// The width at the end of a row that belongs to its handle.
+    static let handleWidth: CGFloat = 52
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard lift == nil, rows.count > 1 else { return false }
+        let p = touch.location(in: table)
+        guard table.indexPathForRow(at: p) != nil else { return false }
+        guard g === pull else { return true }
+        landed = touch.location(in: self)
+        return p.x > table.bounds.width - Self.handleWidth
     }
-    func tableView(_ t: UITableView, performDropWith coordinator: UITableViewDropCoordinator) {
-        guard let drop = coordinator.items.first, let source = drop.sourceIndexPath else { return }
-        // The drop index counts the gap before removal; moving down shifts the target up by one.
-        var row = coordinator.destinationIndexPath?.row ?? store.pinnedCount
-        if source.row < row { row -= 1 }
-        row = min(max(row, 0), store.pinnedCount - 1)
-        guard store.movePinned(from: source.row, to: row) else { return }
-        t.reloadData()
-        updateHint()
+    /// Sideways from the handle is a swipe on the row, not a move.
+    override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+        guard g === pull else { return true }
+        let v = pull.velocity(in: table)
+        return abs(v.y) >= abs(v.x)
     }
-    func tableView(_ t: UITableView, dragPreviewParametersForRowAt ip: IndexPath) -> UIDragPreviewParameters? {
-        let p = UIDragPreviewParameters(); p.backgroundColor = .clear; return p
+    @objc private func dragged(_ g: UIGestureRecognizer) {
+        let p = g.location(in: self)
+        switch g.state {
+        case .began:
+            // The pull is recognized a few points into the movement; pick up what was under the finger when it landed.
+            if beginDrag(at: g === pull ? landed : p) { moveDrag(to: p.y) } else { g.isEnabled = false; g.isEnabled = true }
+        case .changed: moveDrag(to: p.y)
+        case .ended: endDrag()
+        case .cancelled, .failed: cancelDrag()
+        default: break
+        }
+    }
+
+    /// Picks up the entry under a point in this view.
+    @discardableResult
+    func beginDrag(at p: CGPoint) -> Bool {
+        guard lift == nil, rows.count > 1, let ip = table.indexPathForRow(at: convert(p, to: table)),
+              let cell = table.cellForRow(at: ip) as? ClipCell, rows.indices.contains(ip.row) else { return false }
+        table.setEditing(false, animated: false)            // closes a row whose swipe actions are open
+        table.setContentOffset(table.contentOffset, animated: false)
+        let frame = convert(table.rectForRow(at: ip), from: table), item = rows[ip.row]
+        let copy = LiftedClip(frame: frame)
+        copy.card.set(text: item.text, pinned: item.pinned, movable: true)
+        insertSubview(copy, aboveSubview: table)
+        cell.isLifted = true
+        lift = Lift(item: item, source: ip.row, row: ip.row, view: copy, grab: p.y - frame.minY, start: p.y, finger: p.y)
+        copy.raise()
+        onDragTick?()
+        let link = CADisplayLink(target: self, selector: #selector(scrollAtEdge(_:)))
+        link.add(to: .main, forMode: .common); edgeScroll = link
+        return true
+    }
+    /// The finger is at this height in this view.
+    func moveDrag(to y: CGFloat) {
+        guard lift != nil else { return }
+        lift!.finger = y
+        followFinger()
+    }
+    /// Drops the entry where the gap is and saves the order.
+    func endDrag() {
+        guard let l = lift else { return }
+        stopEdgeScroll()
+        // Nothing should have changed underneath; if it did, show what is there instead of moving the wrong entry.
+        if store.items.indices.contains(l.source), store.items[l.source] == l.item { store.move(from: l.source, to: l.row) }
+        settle(l)
+    }
+    /// Puts the entry back where it came from.
+    func cancelDrag() {
+        guard let l = lift else { return }
+        stopEdgeScroll()
+        l.view.removeFromSuperview(); lift = nil
+        reload()
+    }
+    override func willMove(toWindow w: UIWindow?) { super.willMove(toWindow: w); if w == nil { cancelDrag() } }
+
+    private func stopEdgeScroll() { edgeScroll?.invalidate(); edgeScroll = nil }
+    private func settle(_ l: Lift) {
+        let landing = convert(table.rectForRow(at: IndexPath(row: l.row, section: 0)), from: table)
+        let asShown = rows == store.items
+        lift = nil
+        isUserInteractionEnabled = false
+        UIView.animate(withDuration: 0.18, delay: 0, options: .curveEaseOut) { l.view.lower(); l.view.frame = landing } completion: { [weak self] _ in
+            l.view.removeFromSuperview()
+            guard let self else { return }
+            self.isUserInteractionEnabled = true
+            // Redrawn in place, so the list stays where it is scrolled to.
+            if asShown { self.table.reconfigureRows(at: self.table.indexPathsForVisibleRows ?? []) } else { self.reload() }
+        }
+    }
+    private func followFinger() {
+        guard let l = lift else { return }
+        let h = l.view.frame.height
+        let top = min(max(l.finger - l.grab, table.frame.minY - h * 0.25), table.frame.maxY - h * 0.75)
+        l.view.center = CGPoint(x: bounds.midX, y: top + h / 2)
+        // The copy takes a neighbour's place once it covers more than half of it. Measured this way a tall neighbour and a short
+        // copy cannot keep swapping back and forth.
+        let mid = convert(l.view.center, to: table).y, half = h / 2
+        let last = l.item.pinned ? rows.filter(\.pinned).count - 1 : rows.count - 1
+        var row = l.row
+        while row < last, mid + half > table.rectForRow(at: IndexPath(row: row + 1, section: 0)).midY { shift(from: row, to: row + 1); row += 1 }
+        while row > 0, mid - half < table.rectForRow(at: IndexPath(row: row - 1, section: 0)).midY { shift(from: row, to: row - 1); row -= 1 }
+        guard row != l.row else { return }
+        // Shows the pin while a recent entry hovers among the pinned ones, because dropping it there pins it.
+        let pins = l.item.pinned || row < rows.filter(\.pinned).count - (rows[row].pinned ? 1 : 0)
+        if rows[row].pinned != pins {
+            rows[row].pinned = pins
+            l.view.card.set(text: l.item.text, pinned: pins, movable: true)
+        }
+        onDragTick?()
+    }
+    /// Moves the gap by one row.
+    private func shift(from a: Int, to b: Int) {
+        lift?.row = b
+        let item = rows.remove(at: a); rows.insert(item, at: b)
+        table.performBatchUpdates { table.moveRow(at: IndexPath(row: a, section: 0), to: IndexPath(row: b, section: 0)) }
+    }
+    /// Scrolls the list while the finger rests near its top or bottom, faster the closer it is.
+    @objc private func scrollAtEdge(_ link: CADisplayLink) {
+        guard let l = lift else { return }
+        let zone: CGFloat = 36, up = table.frame.minY + zone - l.finger, down = l.finger - (table.frame.maxY - zone)
+        var speed: CGFloat = 0                              // points per second
+        // Only towards where the finger went, so picking up the first or last row on screen does not scroll by itself.
+        if up > 0, l.finger < l.start - 8 { speed = -min(up / zone, 1) * 420 } else if down > 0, l.finger > l.start + 8 { speed = min(down / zone, 1) * 420 }
+        guard speed != 0 else { return }
+        let inset = table.adjustedContentInset
+        let lowest = -inset.top, highest = max(lowest, table.contentSize.height + inset.bottom - table.bounds.height)
+        let y = min(max(table.contentOffset.y + speed * CGFloat(link.targetTimestamp - link.timestamp), lowest), highest)
+        guard y != table.contentOffset.y else { return }
+        table.contentOffset.y = y
+        followFinger()
+    }
+
+    /// VoiceOver moves an entry with actions, one row at a time.
+    private func moveActions(for item: ClipItem) -> [UIAccessibilityCustomAction] {
+        [("Move Up", -1), ("Move Down", 1)].compactMap { name, step in
+            guard let row = rows.firstIndex(of: item), rows.indices.contains(row + step) else { return nil }
+            if step > 0, item.pinned, !rows[row + step].pinned { return nil }
+            return UIAccessibilityCustomAction(name: clipText(String.LocalizationValue(name))) { [weak self] _ in self?.step(item, by: step) ?? false }
+        }
+    }
+    private func step(_ item: ClipItem, by step: Int) -> Bool {
+        guard lift == nil, let i = store.items.firstIndex(of: item), store.move(from: i, to: i + step) else { return false }
+        reload(); table.layoutIfNeeded()
+        let ip = IndexPath(row: i + step, section: 0)
+        table.scrollToRow(at: ip, at: .none, animated: false)
+        UIAccessibility.post(notification: .layoutChanged, argument: table.cellForRow(at: ip))
+        return true
     }
 }
 
-/// One clip as a rounded card.
-private final class ClipCell: UITableViewCell {
-    private let card = UIView(), label = UILabel(), pin = UIImageView(image: UIImage(systemName: "pin.fill"))
-    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
-        super.init(style: style, reuseIdentifier: reuseIdentifier)
-        backgroundColor = .clear; selectionStyle = .none
-        card.backgroundColor = UIColor.label.withAlphaComponent(0.08); card.layer.cornerRadius = 10
+/// One clip as a rounded card: its text, a pin when it is pinned, and the handle that drags it.
+final class ClipCard: UIView {
+    private let label = UILabel(), pin = UIImageView(image: UIImage(systemName: "pin.fill")), handle = UIImageView(image: UIImage(systemName: "line.3.horizontal"))
+    var pinShows: Bool { !pin.isHidden }
+    var handleShows: Bool { !handle.isHidden }
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = UIColor.label.withAlphaComponent(0.08); layer.cornerRadius = 10
         label.font = .systemFont(ofSize: 15); label.numberOfLines = 2; label.lineBreakMode = .byTruncatingTail
         pin.tintColor = Theme.accent; pin.contentMode = .scaleAspectFit
-        for v in [card, label, pin] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false }
-        contentView.addSubview(card); card.addSubview(label); card.addSubview(pin)
-        let m = PanelMetrics.inset
+        handle.tintColor = .secondaryLabel; handle.contentMode = .scaleAspectFit
+        for v in [label, pin, handle] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         NSLayoutConstraint.activate([
-            card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 3), card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -3),
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: m), card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -m),
-            label.topAnchor.constraint(equalTo: card.topAnchor, constant: 10), label.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10),
-            label.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12), label.trailingAnchor.constraint(equalTo: pin.leadingAnchor, constant: -8),
-            pin.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12), pin.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 10), label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12), label.trailingAnchor.constraint(equalTo: pin.leadingAnchor, constant: -8),
+            pin.trailingAnchor.constraint(equalTo: handle.leadingAnchor, constant: -10), pin.centerYAnchor.constraint(equalTo: centerYAnchor),
             pin.widthAnchor.constraint(equalToConstant: 14), pin.heightAnchor.constraint(equalToConstant: 14),
+            handle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12), handle.centerYAnchor.constraint(equalTo: centerYAnchor),
+            handle.widthAnchor.constraint(equalToConstant: 18), handle.heightAnchor.constraint(equalToConstant: 18),
         ])
     }
     required init?(coder: NSCoder) { fatalError() }
-    func set(text: String, pinned: Bool) { label.text = text; pin.isHidden = !pinned; pin.tintColor = Theme.accent }
+    func set(text: String, pinned: Bool, movable: Bool) { label.text = text; pin.isHidden = !pinned; pin.tintColor = Theme.accent; handle.isHidden = !movable }
+}
+
+private final class ClipCell: UITableViewCell {
+    let card = ClipCard()
+    /// The row stays as a gap while a copy of it follows the finger.
+    var isLifted = false { didSet { contentView.alpha = isLifted ? 0 : 1 } }
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        backgroundColor = .clear; selectionStyle = .none
+        card.translatesAutoresizingMaskIntoConstraints = false; contentView.addSubview(card)
+        NSLayoutConstraint.activate(card.edges(in: contentView))
+    }
+    required init?(coder: NSCoder) { fatalError() }
     override func setHighlighted(_ highlighted: Bool, animated: Bool) { card.alpha = highlighted ? 0.6 : 1 }
+}
+
+private extension ClipCard {
+    /// The card's place inside a row.
+    func edges(in v: UIView) -> [NSLayoutConstraint] {
+        let m = PanelMetrics.inset
+        return [topAnchor.constraint(equalTo: v.topAnchor, constant: 3), bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: -3),
+                leadingAnchor.constraint(equalTo: v.leadingAnchor, constant: m), trailingAnchor.constraint(equalTo: v.trailingAnchor, constant: -m)]
+    }
+}
+
+/// The copy of an entry that follows the finger: the same card on an opaque backing with a shadow.
+private final class LiftedClip: UIView {
+    let card = ClipCard()
+    private let backing = UIVisualEffectView(effect: UIBlurEffect(style: .systemThickMaterial))
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false; accessibilityElementsHidden = true
+        backing.clipsToBounds = true; backing.layer.cornerRadius = 10
+        for v in [backing, card] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        NSLayoutConstraint.activate(card.edges(in: self) + [
+            backing.topAnchor.constraint(equalTo: card.topAnchor), backing.bottomAnchor.constraint(equalTo: card.bottomAnchor),
+            backing.leadingAnchor.constraint(equalTo: card.leadingAnchor), backing.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+        ])
+        layer.shadowColor = UIColor.black.cgColor; layer.shadowRadius = 8; layer.shadowOffset = CGSize(width: 0, height: 3)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func raise() {
+        UIView.animate(withDuration: 0.15) {
+            self.layer.shadowOpacity = 0.3
+            if !UIAccessibility.isReduceMotionEnabled { self.card.transform = CGAffineTransform(scaleX: 1.02, y: 1.02); self.backing.transform = self.card.transform }
+        }
+    }
+    func lower() { layer.shadowOpacity = 0; card.transform = .identity; backing.transform = .identity }
 }
 
 /// Edits one clipboard entry. A keyboard extension cannot host a real text view, so the keyboard's own keys type
@@ -682,6 +905,7 @@ extension KeyboardViewController {
         p.onClose = { [weak self] in self?.dismissPanel() }
         p.onInsert = { [weak self] t in self?.gridTick(); self?.insertFromPanel(t) }
         p.onEdit = { [weak self] i in self?.showClipEditor(i) }
+        p.onDragTick = { [weak self] in self?.hapticTick() }
         present(p, minHeight: panelMinHeight)
     }
     /// Opens the clip editor above the keys; saving or cancelling goes back to the clipboard.
