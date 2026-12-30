@@ -392,8 +392,21 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
         return UISwipeActionsConfiguration(actions: [del, edit, pin])
     }
 
+    // TEMPORARY: writes what the system calls, so a test can read it.
+    static func trace(_ s: String) {
+        let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("dragtrace.txt")
+        let old = (try? String(contentsOf: u, encoding: .utf8)) ?? ""
+        try? (old + s + "\n").write(to: u, atomically: true, encoding: .utf8)
+    }
+    func tableView(_ t: UITableView, dragSessionWillBegin session: UIDragSession) { Self.trace("dragSessionWillBegin") }
+    func tableView(_ t: UITableView, dragSessionDidEnd session: UIDragSession) { Self.trace("dragSessionDidEnd") }
+    func tableView(_ t: UITableView, dropSessionDidEnter session: UIDropSession) { Self.trace("dropSessionDidEnter") }
+    func tableView(_ t: UITableView, dropSessionDidEnd session: UIDropSession) { Self.trace("dropSessionDidEnd") }
+    func scrollViewWillBeginDragging(_ s: UIScrollView) { Self.trace("scrollWillBeginDragging enabled=\(table.dragInteractionEnabled) interactions=\(table.interactions.map { String(describing: type(of: $0)) })") }
+
     // Drag and drop reorders pinned entries only.
     func tableView(_ t: UITableView, itemsForBeginning session: UIDragSession, at ip: IndexPath) -> [UIDragItem] {
+        Self.trace("itemsForBeginning row \(ip.row)")
         guard store.items.indices.contains(ip.row), store.items[ip.row].pinned else { return [] }
         let item = UIDragItem(itemProvider: NSItemProvider())
         item.localObject = ip.row
@@ -405,6 +418,7 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
         return UITableViewDropProposal(operation: .move, intent: .insertAtDestinationIndexPath)
     }
     func tableView(_ t: UITableView, performDropWith coordinator: UITableViewDropCoordinator) {
+        Self.trace("performDrop")
         guard let drop = coordinator.items.first, let source = drop.sourceIndexPath else { return }
         // The drop index counts the gap before removal; moving down shifts the target up by one.
         var row = coordinator.destinationIndexPath?.row ?? store.pinnedCount

@@ -1,0 +1,19 @@
+name: tmp-clip-drag
+on:
+  push: { branches: [tmp/clip-drag-proof] }
+permissions: { contents: read }
+jobs:
+  proof:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - run: brew install xcodegen
+      - run: ONLY="DragProofTests ClipboardDragTests" OUT="$RUNNER_TEMP/out" Tools/test-clipboard-drag.sh
+      - if: always()
+        run: |
+          cd "$RUNNER_TEMP/out" && xcrun xcresulttool export attachments --path clipboard-drag.xcresult --output-path shots || true
+      - if: always()
+        uses: actions/upload-artifact@v6
+        with: { name: out, path: "${{ runner.temp }}/out/shots", retention-days: 3 }
