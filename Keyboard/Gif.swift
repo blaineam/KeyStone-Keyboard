@@ -79,6 +79,15 @@ protocol TextSink: AnyObject {
     func sinkType(_ s: String)
     func sinkDelete()
     func sinkSubmit()
+    /// Moves the caret by this many characters (space-bar cursor). Search fields ignore it.
+    func sinkMoveCaret(by n: Int)
+    /// Search fields are matched without case, so keys arrive lowercased. An editor that keeps the text keeps the case too.
+    var preservesCase: Bool { get }
+}
+
+extension TextSink {
+    func sinkMoveCaret(by n: Int) {}
+    var preservesCase: Bool { false }
 }
 
 // MARK: - GIF panel

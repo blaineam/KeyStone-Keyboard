@@ -43,11 +43,11 @@ enum PanelMetrics {
 
 /// Title on the left, actions on the right. The last action is the prominent "Done".
 final class PanelHeader: UIView {
-    init(title: String, actions: [UIView] = [], done: @escaping () -> Void) {
+    init(title: String, actions: [UIView] = [], doneTitle: String = "Done", done: @escaping () -> Void) {
         super.init(frame: .zero)
         let t = UILabel(); t.text = title; t.font = .systemFont(ofSize: 18, weight: .semibold)
         t.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        var cfg = UIButton.Configuration.tinted(); cfg.title = "Done"; cfg.cornerStyle = .capsule; cfg.buttonSize = .small
+        var cfg = UIButton.Configuration.tinted(); cfg.title = doneTitle; cfg.cornerStyle = .capsule; cfg.buttonSize = .small
         cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { var a = $0; a.font = .systemFont(ofSize: 15, weight: .semibold); return a }
         cfg.baseForegroundColor = Theme.accent; cfg.baseBackgroundColor = Theme.accent
         let d = UIButton(configuration: cfg)

@@ -197,21 +197,40 @@ private final class EmojiHeader: UICollectionReusableView {
 
 // MARK: - Clipboard history
 
+/// Looks a clipboard string up in the keyboard's Localizable.xcstrings (English plus the eight other store languages).
+/// The English text is the key, so a missing translation falls back to English.
+func clipText(_ key: String.LocalizationValue) -> String {
+    String(localized: key, bundle: KeyboardViewController.resourceBundle)
+}
+
 struct ClipItem: Codable, Equatable { var text: String; var pinned = false; var date = Date() }
 
+enum ClipEditResult: Equatable { case saved, unchanged, empty, tooLong, missing }
+
 final class ClipboardStore {
+    static let maxLength = 4000
     private(set) var items: [ClipItem] = []
     private let url: URL
     private var lastChangeCount = -1
-    init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        url = dir.appendingPathComponent("clipboard.json")
+    /// Pass a file URL in tests; the keyboard keeps its history in its own Application Support folder.
+    init(fileURL: URL? = nil) {
+        if let fileURL { url = fileURL } else {
+            let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            url = dir.appendingPathComponent("clipboard.json")
+        }
+        // Files written before this version decode unchanged: the item format is the same and the pinned order is the array order.
         items = (try? JSONDecoder().decode([ClipItem].self, from: Data(contentsOf: url))) ?? []
+        groupPinnedFirst()
     }
     /// True when the pasteboard changed since we last read it. Reading the count never triggers the paste prompt.
     var hasUnseenChange: Bool { ProStore.cachedPro && UIPasteboard.general.changeCount != lastChangeCount }
     private func save() { try? JSONEncoder().encode(items).write(to: url, options: .atomic) }
+
+    /// Pinned entries always come first, each group keeping its relative order.
+    private func groupPinnedFirst() { items = items.filter { $0.pinned } + items.filter { !$0.pinned } }
+    /// Number of pinned entries; they occupy rows 0..<pinnedCount.
+    var pinnedCount: Int { items.prefix { $0.pinned }.count }
 
     /// Reads the pasteboard when it changed. Needs Full Access. Skips items apps mark as concealed (password managers).
     func capture() {
@@ -220,40 +239,102 @@ final class ClipboardStore {
         guard pb.changeCount != lastChangeCount else { return }
         lastChangeCount = pb.changeCount
         guard pb.hasStrings, !pb.types.contains("org.nspasteboard.ConcealedType"), let s = pb.string?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !s.isEmpty, s.count <= 4000 else { return }
+              !s.isEmpty, s.count <= Self.maxLength else { return }
         add(s)
     }
     func add(_ s: String) {
         items.removeAll { $0.text == s && !$0.pinned }
-        if let i = items.firstIndex(where: { $0.text == s }) { items[i].date = Date() } else { items.insert(ClipItem(text: s), at: 0) }
+        if let i = items.firstIndex(where: { $0.text == s }) { items[i].date = Date() } else {
+            // New copies go to the top of the unpinned entries, below the pinned ones, so the pinned order never moves.
+            items.insert(ClipItem(text: s), at: pinnedCount)
+        }
         let unpinned = items.filter { !$0.pinned }
         if unpinned.count > 30 { let drop = Set(unpinned.suffix(unpinned.count - 30).map { $0.text }); items.removeAll { drop.contains($0.text) && !$0.pinned } }
         save()
     }
-    func togglePin(_ i: Int) { items[i].pinned.toggle(); items.sort { ($0.pinned ? 1 : 0, $0.date) > ($1.pinned ? 1 : 0, $1.date) }; save() }
-    func remove(_ i: Int) { items.remove(at: i); save() }
+    /// Pinning puts the entry at the top of the pinned ones; unpinning puts it at the top of the recent ones.
+    /// The other pinned entries keep the order the user gave them.
+    func togglePin(_ i: Int) {
+        guard items.indices.contains(i) else { return }
+        var item = items.remove(at: i)
+        item.pinned.toggle()
+        items.insert(item, at: item.pinned ? 0 : pinnedCount)
+        save()
+    }
+    func remove(_ i: Int) { guard items.indices.contains(i) else { return }; items.remove(at: i); save() }
     func clearUnpinned() { items.removeAll { !$0.pinned }; save() }
+
+    /// Moves a pinned entry from one pinned row to another (both indexes within 0..<pinnedCount) and saves the new order.
+    @discardableResult
+    func movePinned(from source: Int, to destination: Int) -> Bool {
+        let n = pinnedCount
+        guard source >= 0, source < n, destination >= 0, destination < n else { return false }
+        guard source != destination else { return true }
+        let item = items.remove(at: source)
+        items.insert(item, at: destination)
+        save()
+        return true
+    }
+
+    /// Replaces the text of an entry in place. Its pinned state, its place in the pinned order and its row stay as they are.
+    /// Another entry with the same text is merged into this one; if that other entry was pinned, this one stays pinned
+    /// (at the pinned duplicate's place when this one was not pinned).
+    @discardableResult
+    func update(_ i: Int, text: String) -> ClipEditResult {
+        guard items.indices.contains(i) else { return .missing }
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { return .empty }
+        if t.count > Self.maxLength { return .tooLong }
+        if t == items[i].text { return .unchanged }
+        let wasPinned = items[i].pinned
+        var edited = items[i]
+        edited.text = t
+        edited.date = Date()
+        let duplicates = items.indices.filter { $0 != i && items[$0].text == t }
+        let pinnedDup = duplicates.first { items[$0].pinned }
+        // Where the pinned duplicate sits among the pinned entries, not counting the edited one.
+        let pinnedSlot = pinnedDup.map { d in items[..<d].filter { $0.pinned }.count - (wasPinned && i < d ? 1 : 0) }
+        if pinnedDup != nil { edited.pinned = true }
+        var index = i
+        for d in duplicates.reversed() { items.remove(at: d); if d < index { index -= 1 } }
+        items.remove(at: index)
+        if !wasPinned, edited.pinned, let slot = pinnedSlot {
+            items.insert(edited, at: min(slot, pinnedCount))
+        } else {
+            items.insert(edited, at: index)
+        }
+        groupPinnedFirst()
+        save()
+        return .saved
+    }
 }
 
-final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
+final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, UITableViewDragDelegate, UITableViewDropDelegate {
     var onInsert: ((String) -> Void)?
     var onClose: (() -> Void)?
+    /// Asks the keyboard to open the editor for the entry at this index.
+    var onEdit: ((Int) -> Void)?
     private let store: ClipboardStore
     private let table = UITableView(frame: .zero, style: .plain)
     private let empty = UILabel()
+    private let hint = UILabel()
 
     init(store: ClipboardStore, hasFullAccess: Bool) {
         self.store = store
         super.init(frame: .zero)
-        let clear = PanelHeader.textButton("Clear") { [weak self] in self?.store.clearUnpinned(); self?.table.reloadData(); self?.updateEmpty() }
-        let header = PanelHeader(title: "Clipboard", actions: [clear], done: { [weak self] in self?.onClose?() })
+        let clear = PanelHeader.textButton(clipText("Clear")) { [weak self] in self?.store.clearUnpinned(); self?.reload() }
+        let header = PanelHeader(title: clipText("Clipboard"), actions: [clear], done: { [weak self] in self?.onClose?() })
         for v in [header, table, empty] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
         table.dataSource = self; table.delegate = self; table.backgroundColor = .clear; table.separatorStyle = .none
         table.rowHeight = UITableView.automaticDimension; table.estimatedRowHeight = 52
         table.contentInset = UIEdgeInsets(top: 2, left: 0, bottom: 8, right: 0)
         table.register(ClipCell.self, forCellReuseIdentifier: "c")
+        table.dragDelegate = self; table.dropDelegate = self; table.dragInteractionEnabled = true
+        hint.numberOfLines = 0; hint.font = .systemFont(ofSize: 12); hint.textColor = .secondaryLabel; hint.textAlignment = .center
         empty.numberOfLines = 0; empty.textAlignment = .center; empty.font = .systemFont(ofSize: 15); empty.textColor = .secondaryLabel
-        empty.text = hasFullAccess ? "Copy something and it shows up here.\nKeyStone keeps your last 30 copies on this device only."
+        let kept = clipText("KeyStone keeps your last 30 copies on this device only.")
+        let swipe = clipText("Swipe left on individual entries to pin, edit, or delete them.")
+        empty.text = hasFullAccess ? clipText("Copy something and it shows up here.") + "\n" + kept + "\n" + swipe
                                    : "Turn on Full Access for KeyStone in Settings › General › Keyboard › Keyboards to keep a clipboard history."
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: topAnchor), header.leadingAnchor.constraint(equalTo: leadingAnchor), header.trailingAnchor.constraint(equalTo: trailingAnchor), header.heightAnchor.constraint(equalToConstant: PanelMetrics.header),
@@ -261,10 +342,35 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
             empty.centerXAnchor.constraint(equalTo: centerXAnchor), empty.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 14),
             empty.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 32), empty.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -32),
         ])
-        updateEmpty()
+        reload()
     }
     required init?(coder: NSCoder) { fatalError() }
-    private func updateEmpty() { empty.isHidden = !store.items.isEmpty }
+
+    private func reload() {
+        table.reloadData()
+        empty.isHidden = !store.items.isEmpty
+        updateHint()
+    }
+    /// A quiet note above the entries: how long copies are kept, and how to manage them.
+    private func updateHint() {
+        guard !store.items.isEmpty else { table.tableHeaderView = nil; return }
+        var lines = [clipText("KeyStone keeps your last 30 copies on this device only."),
+                     clipText("Swipe left on individual entries to pin, edit, or delete them.")]
+        if store.pinnedCount > 1 { lines.append(clipText("Touch and hold a pinned entry to drag it into a new order.")) }
+        hint.text = lines.joined(separator: "\n")
+        let width = table.bounds.width > 0 ? table.bounds.width : bounds.width
+        let size = hint.sizeThatFits(CGSize(width: max(width - 48, 100), height: .greatestFiniteMagnitude))
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: width, height: ceil(size.height) + 12))
+        hint.frame = container.bounds.insetBy(dx: 24, dy: 6)
+        hint.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        container.addSubview(hint)
+        table.tableHeaderView = container
+    }
+    private var lastHintWidth: CGFloat = 0
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if bounds.width != lastHintWidth { lastHintWidth = bounds.width; updateHint() }
+    }
 
     func tableView(_ t: UITableView, numberOfRowsInSection s: Int) -> Int { store.items.count }
     func tableView(_ t: UITableView, cellForRowAt ip: IndexPath) -> UITableViewCell {
@@ -275,10 +381,41 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate {
     }
     func tableView(_ t: UITableView, didSelectRowAt ip: IndexPath) { t.deselectRow(at: ip, animated: true); onInsert?(store.items[ip.row].text) }
     func tableView(_ t: UITableView, trailingSwipeActionsConfigurationForRowAt ip: IndexPath) -> UISwipeActionsConfiguration? {
-        let del = UIContextualAction(style: .destructive, title: "Delete") { [weak self] _, _, done in self?.store.remove(ip.row); self?.table.reloadData(); self?.updateEmpty(); done(true) }
-        let pin = UIContextualAction(style: .normal, title: store.items[ip.row].pinned ? "Unpin" : "Pin") { [weak self] _, _, done in self?.store.togglePin(ip.row); self?.table.reloadData(); done(true) }
+        guard store.items.indices.contains(ip.row) else { return nil }
+        let del = UIContextualAction(style: .destructive, title: clipText("Delete")) { [weak self] _, _, done in self?.store.remove(ip.row); self?.reload(); done(true) }
+        let edit = UIContextualAction(style: .normal, title: clipText("Edit")) { [weak self] _, _, done in done(true); self?.onEdit?(ip.row) }
+        edit.backgroundColor = .systemGray
+        let pin = UIContextualAction(style: .normal, title: store.items[ip.row].pinned ? clipText("Unpin") : clipText("Pin")) { [weak self] _, _, done in self?.store.togglePin(ip.row); self?.reload(); done(true) }
         pin.backgroundColor = Theme.accent
-        return UISwipeActionsConfiguration(actions: [del, pin])
+        del.image = UIImage(systemName: "trash"); edit.image = UIImage(systemName: "pencil")
+        pin.image = UIImage(systemName: store.items[ip.row].pinned ? "pin.slash" : "pin")
+        return UISwipeActionsConfiguration(actions: [del, edit, pin])
+    }
+
+    // Drag and drop reorders pinned entries only.
+    func tableView(_ t: UITableView, itemsForBeginning session: UIDragSession, at ip: IndexPath) -> [UIDragItem] {
+        guard store.items.indices.contains(ip.row), store.items[ip.row].pinned else { return [] }
+        let item = UIDragItem(itemProvider: NSItemProvider())
+        item.localObject = ip.row
+        return [item]
+    }
+    func tableView(_ t: UITableView, dropSessionDidUpdate session: UIDropSession, withDestinationIndexPath destination: IndexPath?) -> UITableViewDropProposal {
+        guard t.hasActiveDrag, session.localDragSession != nil else { return UITableViewDropProposal(operation: .cancel) }
+        if let d = destination, d.row > store.pinnedCount { return UITableViewDropProposal(operation: .forbidden) }
+        return UITableViewDropProposal(operation: .move, intent: .insertAtDestinationIndexPath)
+    }
+    func tableView(_ t: UITableView, performDropWith coordinator: UITableViewDropCoordinator) {
+        guard let drop = coordinator.items.first, let source = drop.sourceIndexPath else { return }
+        // The drop index counts the gap before removal; moving down shifts the target up by one.
+        var row = coordinator.destinationIndexPath?.row ?? store.pinnedCount
+        if source.row < row { row -= 1 }
+        row = min(max(row, 0), store.pinnedCount - 1)
+        guard store.movePinned(from: source.row, to: row) else { return }
+        t.reloadData()
+        updateHint()
+    }
+    func tableView(_ t: UITableView, dragPreviewParametersForRowAt ip: IndexPath) -> UIDragPreviewParameters? {
+        let p = UIDragPreviewParameters(); p.backgroundColor = .clear; return p
     }
 }
 
@@ -306,6 +443,110 @@ private final class ClipCell: UITableViewCell {
     required init?(coder: NSCoder) { fatalError() }
     func set(text: String, pinned: Bool) { label.text = text; pin.isHidden = !pinned; pin.tintColor = Theme.accent }
     override func setHighlighted(_ highlighted: Bool, animated: Bool) { card.alpha = highlighted ? 0.6 : 1 }
+}
+
+/// Edits one clipboard entry. A keyboard extension cannot host a real text view, so the keyboard's own keys type
+/// into this panel (see TextSink). The caret sits at the end to begin with; tap the text to move it, or slide
+/// along the space bar. Sits above the keys like emoji search.
+final class ClipEditorPanel: UIView, TextSink {
+    var onCancel: (() -> Void)?
+    /// Called with the new text. Anything but saved or unchanged keeps the editor open (the panel shows why).
+    var onSave: ((String) -> ClipEditResult)?
+    var preservesCase: Bool { true }
+    private var chars: [Character]
+    private var caret: Int
+    private let textView = UITextView()
+    private let message = UILabel()
+    private let caretView = UIView()
+
+    init(text: String) {
+        chars = Array(text); caret = chars.count
+        super.init(frame: .zero)
+        let cancel = PanelHeader.textButton(clipText("Cancel")) { [weak self] in self?.onCancel?() }
+        let header = PanelHeader(title: clipText("Edit Clip"), actions: [cancel], doneTitle: clipText("Save"), done: { [weak self] in self?.save() })
+        textView.isEditable = false; textView.isSelectable = false; textView.isUserInteractionEnabled = false
+        textView.backgroundColor = UIColor.label.withAlphaComponent(0.08); textView.layer.cornerRadius = 10
+        textView.font = .systemFont(ofSize: 15)
+        textView.textContainerInset = UIEdgeInsets(top: 10, left: 8, bottom: 10, right: 8)
+        message.font = .systemFont(ofSize: 12); message.textColor = .systemRed; message.textAlignment = .center; message.numberOfLines = 0
+        caretView.backgroundColor = Theme.accent; caretView.layer.cornerRadius = 1
+        textView.addSubview(caretView)
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+        addGestureRecognizer(tap)
+        for v in [header, textView, message] as [UIView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        let m = PanelMetrics.inset
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: topAnchor), header.leadingAnchor.constraint(equalTo: leadingAnchor), header.trailingAnchor.constraint(equalTo: trailingAnchor),
+            header.heightAnchor.constraint(equalToConstant: PanelMetrics.header),
+            textView.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 4), textView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: m),
+            textView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -m),
+            message.topAnchor.constraint(equalTo: textView.bottomAnchor, constant: 2), message.leadingAnchor.constraint(equalTo: leadingAnchor, constant: m),
+            message.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -m), message.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+        ])
+        render()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func save() {
+        let result = onSave?(String(chars)) ?? .saved
+        switch result {
+        case .saved, .unchanged: break
+        case .empty: message.text = clipText("A clip can't be empty.")
+        case .tooLong: message.text = clipText("A clip can be at most 4,000 characters.")
+        case .missing: onCancel?()
+        }
+    }
+
+    var text: String { String(chars) }
+    var caretOffset: Int { caret }
+
+    func sinkType(_ s: String) {
+        guard chars.count + s.count <= ClipboardStore.maxLength else { message.text = clipText("A clip can be at most 4,000 characters."); return }
+        chars.insert(contentsOf: Array(s), at: caret); caret += s.count
+        message.text = nil; render()
+    }
+    func sinkDelete() {
+        guard caret > 0 else { return }
+        chars.remove(at: caret - 1); caret -= 1
+        message.text = nil; render()
+    }
+    func sinkSubmit() { sinkType("\n") }
+    func sinkMoveCaret(by n: Int) {
+        caret = min(max(caret + n, 0), chars.count)
+        render()
+    }
+
+    @objc private func tapped(_ g: UITapGestureRecognizer) {
+        let p = g.location(in: textView)
+        guard textView.bounds.contains(p) else { return }
+        let local = CGPoint(x: p.x - textView.textContainerInset.left, y: p.y - textView.textContainerInset.top)
+        let lm = textView.layoutManager
+        var fraction: CGFloat = 0
+        let glyph = lm.glyphIndex(for: local, in: textView.textContainer, fractionOfDistanceThroughGlyph: &fraction)
+        var index = lm.characterIndexForGlyph(at: glyph)
+        if fraction > 0.5 { index += 1 }
+        // Map the UTF-16 offset to a Character offset.
+        let units = Array(String(chars).utf16)
+        let clamped = min(index, units.count)
+        caret = String(utf16CodeUnits: Array(units.prefix(clamped)), count: clamped).count
+        render()
+    }
+
+    private func render() {
+        textView.text = String(chars)
+        textView.layoutIfNeeded()
+        let prefix = String(chars.prefix(caret))
+        let offset = prefix.utf16.count
+        let pos = textView.position(from: textView.beginningOfDocument, offset: offset) ?? textView.endOfDocument
+        let rect = textView.caretRect(for: pos)
+        caretView.frame = CGRect(x: rect.minX, y: rect.minY, width: 2, height: max(rect.height, 18))
+        textView.scrollRectToVisible(rect.insetBy(dx: -4, dy: -4), animated: false)
+        caretView.layer.removeAllAnimations()
+        let blink = CABasicAnimation(keyPath: "opacity"); blink.fromValue = 1; blink.toValue = 0.05
+        blink.duration = 0.55; blink.autoreverses = true; blink.repeatCount = .infinity
+        caretView.layer.add(blink, forKey: "blink")
+    }
+    override func layoutSubviews() { super.layoutSubviews(); render() }
 }
 
 // MARK: - On-device writing tools
@@ -440,7 +681,23 @@ extension KeyboardViewController {
         let p = ClipboardPanel(store: clipboard, hasFullAccess: hasFullAccess)
         p.onClose = { [weak self] in self?.dismissPanel() }
         p.onInsert = { [weak self] t in self?.gridTick(); self?.insertFromPanel(t) }
+        p.onEdit = { [weak self] i in self?.showClipEditor(i) }
         present(p, minHeight: panelMinHeight)
+    }
+    /// Opens the clip editor above the keys; saving or cancelling goes back to the clipboard.
+    func showClipEditor(_ index: Int) {
+        guard clipboard.items.indices.contains(index) else { return }
+        let p = ClipEditorPanel(text: clipboard.items[index].text)
+        let back: () -> Void = { [weak self] in self?.dismissTopPanel(); self?.showClipboardPanel() }
+        p.onCancel = back
+        p.onSave = { [weak self] text in
+            guard let self else { return .missing }
+            let result = self.clipboard.update(index, text: text)
+            if result == .saved || result == .unchanged { back() }
+            return result
+        }
+        presentTop(p)
+        sink = p
     }
     func showAIPanel() {
         let (text, selected) = aiSource()
