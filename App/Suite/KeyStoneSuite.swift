@@ -66,8 +66,11 @@ final class KeyStoneSuite {
                                      acceptedEnvironments: envs)
         let keychain = KeychainEntitlementStore(accessGroup: Self.keychainAccessGroup(), service: KeyStoneSuiteConfig.keychainService)
         var stores: [SuiteEntitlementStore] = [keychain]
-        #if !targetEnvironment(simulator)
-        stores.append(CloudKitEntitlementStore(containerID: KeyStoneSuiteConfig.cloudContainer))   // CKContainer traps where the container is not provisioned (simulator)
+        // CKContainer(identifier:) traps, and nothing can catch it, when the signed app lacks the iCloud entitlement or runs on a simulator.
+        // KEYSTONE_SUITE_CLOUD is set in project.suite.yml next to that entitlement, and Tools/check-suite-entitlements.sh fails a build
+        // that has one without the other. Without it the Suite is still shared between the apps on this iPhone, through the keychain group.
+        #if KEYSTONE_SUITE_CLOUD && !targetEnvironment(simulator)
+        stores.append(CloudKitEntitlementStore(containerID: KeyStoneSuiteConfig.cloudContainer))
         #endif
         access = SuiteAccess(verifier: verifier, stores: stores,
                              own: StoreKitSuiteSource(bundleID: KeyStoneSuiteConfig.bundleID), catalog: catalog)

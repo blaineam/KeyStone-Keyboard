@@ -45,6 +45,8 @@ struct RootView: View {
                     }
                 }
         }
+        .plansOffer()
+        .onChange(of: showPro) { _, open in if open { PlansOffer.plansOpened() } }
         .sheet(isPresented: $showPro) {
             #if canImport(MillerSuite)
             KeyStoneSuitePaywall()          // Suite build: own Pro plus the Suite and Ultimate plans
@@ -146,7 +148,16 @@ struct SetupList: View {
             }
         }
         .onAppear { refresh() }
-        .onChange(of: phase) { _, p in if p == .active { refresh() } }
+        .onChange(of: phase) { _, p in
+            guard p == .active else { return }
+            refresh()
+            // The keyboard was used today: that is the use the plans offer waits for. Never while someone is trying a key here.
+            if enabled, !focused, let score, score.typedToday > 0, score.day == TypingScore.dayString(Date()) {
+                PlansOffer.finishedSomething()
+                PlansOffer.calmMoment()
+            }
+        }
+        .onChange(of: focused) { _, typing in if typing { PlansOffer.startedSomething() } }
     }
 
     @ViewBuilder private func step(_ n: Int, _ title: String, detail: String, done: Bool?) -> some View {

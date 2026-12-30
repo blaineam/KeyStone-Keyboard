@@ -19,6 +19,20 @@ targets:
         buildPhase: resources
       - path: .suite-inputs/AppleRootCA-G3.cer
         buildPhase: resources
-    settings:
-      base:
-        CODE_SIGN_ENTITLEMENTS: App/KeyStoneSuite.entitlements
+    # XcodeGen's `entitlements` block wins over a CODE_SIGN_ENTITLEMENTS setting, so the Suite build has to replace the block that
+    # project.yml carries. Build 74 set only the setting: it was signed with the plain entitlements and trapped in CloudKit at launch.
+    entitlements:REPLACE:
+      path: App/KeyStoneSuite.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)com.wemiller.keystone.shared", "$(AppIdentifierPrefix)com.blainemiller.suite.entitlement"]
+        # Sharing the Suite through iCloud, off until the App ID com.wemiller.keystone has the container iCloud.com.blainemiller.suite.
+        # Turn on both halves together, never one: these two keys, and the KEYSTONE_SUITE_CLOUD condition below.
+        #   com.apple.developer.icloud-container-identifiers: ["iCloud.com.blainemiller.suite"]
+        #   com.apple.developer.icloud-services: ["CloudKit"]
+    postBuildScripts:
+      - name: Suite entitlements match the code
+        script: '"$SRCROOT/Tools/check-suite-entitlements.sh"'
+        basedOnDependencyAnalysis: false
+    # settings:
+    #   base:
+    #     SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) KEYSTONE_SUITE_CLOUD"
