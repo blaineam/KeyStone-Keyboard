@@ -3,6 +3,9 @@ import SwiftUI
 import UIKit
 import ImageIO
 import KeyStoneCore
+#if canImport(MillerSuite)
+import MillerSuite
+#endif
 
 @main
 struct KeyStoneApp: App {
@@ -41,7 +44,12 @@ struct RootView: View {
                 .navigationTitle("KeyStone")
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
+                        #if canImport(MillerSuite)
+                        SuitePlansButton(owned: store.isPro,
+                                         title: store.isPro ? String(localized: "Pro") : String(localized: "Get Pro")) { showPro = true }
+                        #else
                         Button(store.isPro ? "Pro" : "Get Pro") { showPro = true }
+                        #endif
                     }
                 }
         }
