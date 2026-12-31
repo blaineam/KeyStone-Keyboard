@@ -2,6 +2,7 @@ name: tmp-clip-drag
 on:
   push: { branches: [tmp/clip-drag-proof] }
 permissions: { contents: read }
+concurrency: { group: proof, cancel-in-progress: true }
 jobs:
   proof:
     runs-on: macos-26

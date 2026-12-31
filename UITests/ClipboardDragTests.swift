@@ -71,7 +71,7 @@ final class ClipboardDragTests: XCTestCase {
         try openClipboard(pinned: [], recent: names)
         let first = row(names[0])
         let bottom = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: first.frame.midX, dy: listBottom - 6))
-        first.press(forDuration: 0.9, thenDragTo: bottom, withVelocity: .default, thenHoldForDuration: 5)
+        first.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.9, thenDragTo: bottom, withVelocity: .default, thenHoldForDuration: 5)
         sleep(1); shot("edge-scrolled")
         let saved = try savedOrder().map(\.text)
         let place = try XCTUnwrap(saved.firstIndex(of: names[0]))
