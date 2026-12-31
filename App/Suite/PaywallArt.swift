@@ -11,7 +11,7 @@ struct PaywallPicture: View {
     var focus: Alignment = .center
     var from: CGFloat = 520
     var body: some View {
-        GeometryReader { g in SuiteFill(Image(g.size.width >= from ? wide : narrow), focus: focus).frame(width: g.size.width, height: g.size.height) }
+        GeometryReader { g in SuiteFill(Image(g.size.width >= from ? wide : narrow), focus: focus).overlay { PaywallEmojiLayer(picture: g.size.width >= from ? wide : narrow) }.frame(width: g.size.width, height: g.size.height) }
     }
 }
 
