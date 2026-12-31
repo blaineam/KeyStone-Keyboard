@@ -347,7 +347,8 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
         table.rowHeight = UITableView.automaticDimension; table.estimatedRowHeight = 52
         table.contentInset = UIEdgeInsets(top: 2, left: 0, bottom: 8, right: 0)
         table.register(ClipCell.self, forCellReuseIdentifier: "c")
-        // UITableView's own drag and drop never starts inside a keyboard extension: the touch falls through to the scroll view.
+        // UITableView's own drag and drop does not work inside a keyboard extension: it asks for the item, the session never begins and
+        // the touch goes on to scroll the list. The same table in an app window drags fine (seen on iOS 26.5).
         // These two gestures do the moving instead. Holding an entry picks it up; its handle picks it up as soon as it moves.
         hold.minimumPressDuration = 0.35; hold.delegate = self
         hold.addTarget(self, action: #selector(dragged(_:))); table.addGestureRecognizer(hold)
