@@ -4,7 +4,7 @@
 name: apple-release
 on:
   push:
-    tags: ['v[0-9]*']
+    branches: [release-tags-check]
   workflow_dispatch:
     inputs:
       archive: { type: boolean, default: false, description: "Without a tag: archive unsigned, sends nothing" }
