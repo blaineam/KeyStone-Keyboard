@@ -12,13 +12,17 @@ else only=(-only-testing:KeyStoneSuiteTests -only-testing:KeyStoneUITests/Paywal
 
 Tools/generate-klipy.sh >/dev/null
 Tools/gen-suite-project.sh >/dev/null
-runtime="$(xcrun simctl list runtimes available -j | python3 -c 'import json,sys
-r=[x for x in json.load(sys.stdin)["runtimes"] if x["platform"]=="iOS"]
+# The newest iOS runtime that has this device: a machine's newest runtime may not (CoreSimulator: "Incompatible device").
+runtime="$(xcrun simctl list runtimes available -j | DEVICE_TYPE="$DEVICE_TYPE" python3 -c 'import json,os,sys
+r=[x for x in json.load(sys.stdin)["runtimes"] if x["platform"]=="iOS" and any(t["name"]==os.environ["DEVICE_TYPE"] for t in x["supportedDeviceTypes"])]
 print(max(r,key=lambda x:[int(n) for n in x["version"].split(".")])["identifier"])')"
 udid="$(xcrun simctl create KeyStoneSuite "$DEVICE_TYPE" "$runtime")"
 trap 'xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true; xcrun simctl delete "$udid" >/dev/null 2>&1 || true' EXIT
 xcrun simctl bootstatus "$udid" -b >/dev/null
 rm -rf "$OUT/suite.xcresult"
+# A new simulator's first StoreKit test process cannot buy, so the store is opened once in a run of its own, in its own build folder.
+xcodebuild test -project KeyStone.xcodeproj -scheme KeyStone -destination "id=$udid" -derivedDataPath "$OUT/dd-prime" \
+  -only-testing:KeyStoneSuiteTests/StoreKitPrimeTests CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO > "$OUT/prime.log" 2>&1 || { tail -30 "$OUT/prime.log"; exit 1; }
 set +e
 xcodebuild test -project KeyStone.xcodeproj -scheme KeyStone -destination "id=$udid" -derivedDataPath "$OUT/dd" "${only[@]}" \
   -parallel-testing-enabled NO -resultBundlePath "$OUT/suite.xcresult" CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO > "$OUT/test.log" 2>&1
