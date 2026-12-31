@@ -8,7 +8,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DEVICE_TYPE="${DEVICE_TYPE:-iPhone 17 Pro}"
-OUT="${OUT:-$(mktemp -d)}"
+OUT="${OUT:-$(mktemp -d)}"; mkdir -p "$OUT"
 ONLY="${ONLY:-ClipboardDragTests}"
 RESULT="$OUT/clipboard-drag.xcresult"
 

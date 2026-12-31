@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
       - run: brew install xcodegen
-      - run: ONLY="DragProofTests ClipboardDragTests" OUT="$RUNNER_TEMP/out" Tools/test-clipboard-drag.sh
+      - run: ONLY="DragProofTests ClipboardDragTests/testHoldAndDragMovesAPinnedEntry ClipboardDragTests/testHoldAndDragMovesARecentEntry" OUT="$RUNNER_TEMP/out" Tools/test-clipboard-drag.sh
       - if: always()
         run: |
           cd "$RUNNER_TEMP/out" && xcrun xcresulttool export attachments --path clipboard-drag.xcresult --output-path shots || true
