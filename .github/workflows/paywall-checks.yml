@@ -19,6 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { repository: blaineam/ark, ref: 509b98de5b1749081ad9b46d47b4c30c074ee0a9, path: _ark, fetch-depth: 0, persist-credentials: false }
       - name: Stand-in private inputs (no real list, no real prices)
+        timeout-minutes: 35
         run: |
           mv _ark "$RUNNER_TEMP/ark"
           in="$RUNNER_TEMP/inputs"; mkdir -p "$in"
@@ -30,38 +31,46 @@ jobs:
           echo "MILLER_SUITE_REGISTRY=$in/miller-suite-registry.json" >> "$GITHUB_ENV"
           echo "MILLER_SUITE_ROOT_CERT=$in/AppleRootCA-G3.cer" >> "$GITHUB_ENV"
       - name: Install xcodegen
+        timeout-minutes: 35
         run: |
           brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
       - name: Project and entitlement rules
+        timeout-minutes: 15
         run: |
           Tools/generate-klipy.sh
           Tools/gen-suite-project.sh
           sh Tools/test-suite-entitlements.sh
       - name: Plans screen, purchases, unlock
         if: ${{ !cancelled() }}
+        timeout-minutes: 75
         run: |
           mkdir -p "$RUNNER_TEMP/out/suite"
           OUT="$RUNNER_TEMP/out/suite" Tools/test-suite-app.sh
       - name: A picture of every purchase
         if: ${{ !cancelled() }}
+        timeout-minutes: 75
         run: |
           mkdir -p "$RUNNER_TEMP/out/shots"
           OUT="$RUNNER_TEMP/out/shots" Tools/test-suite-app.sh shots
       - name: Pick a simulator
         if: ${{ !cancelled() }}
+        timeout-minutes: 35
         run: |
           udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d, reverse=True) if "iOS" in k for x in d[k] if x["name"].startswith("iPhone")))')
           echo "IPHONE=$udid" >> "$GITHUB_ENV"
       - name: Free keyboard and paid claims
         if: ${{ !cancelled() }}
+        timeout-minutes: 75
         run: |
           "$GITHUB_WORKSPACE/.github/ci/run.sh" keyboard test -project KeyStone.xcodeproj -scheme KeyStoneKeyboardTests -destination "id=$IPHONE" CODE_SIGNING_ALLOWED=NO -derivedDataPath "$RUNNER_TEMP/dd"
       - name: Drop build output from the upload
         if: ${{ !cancelled() }}
+        timeout-minutes: 15
         run: |
           rm -rf "$RUNNER_TEMP"/out/*/dd "$RUNNER_TEMP"/out/*/dd-prime
       - name: Core package tests
         if: ${{ !cancelled() }}
+        timeout-minutes: 35
         run: |
           swift test --package-path Packages/KeyStoneCore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
