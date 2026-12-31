@@ -160,7 +160,7 @@ final class SettingsPanel: UIView {
         header("Clipboard")
         toggle("Save copies automatically", \.clipboardAuto)
         let cn = UILabel(); cn.font = .systemFont(ofSize: 12); cn.textColor = .secondaryLabel; cn.numberOfLines = 0
-        cn.text = "iOS asks to allow pasting each time. To stop the prompt, set Settings › KeyStone › Paste from Other Apps to Allow. With this off, copies are saved when you open the clipboard."
+        cn.text = "iOS asks to allow pasting each time. To stop the prompt, set Settings › KeyStone › Paste from Other Apps to Allow. With this off, copies are saved when you open the clipboard. Copies that look like a password or a sign-in code are left out, and copies you don’t pin go after a week."
         content.addArrangedSubview(pad(cn))
         header("Typing score")
         toggle("Track accuracy and streaks", \.scoreEnabled)

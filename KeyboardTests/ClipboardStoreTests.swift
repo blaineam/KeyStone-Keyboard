@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import XCTest
+import KeyStoneCore
 
 /// Clipboard history: pinned order, editing, and reading files written by earlier versions.
 final class ClipboardStoreTests: XCTestCase {
@@ -201,6 +202,46 @@ final class ClipboardStoreTests: XCTestCase {
 
     func testMissingFileStartsEmpty() {
         XCTAssertTrue(store().items.isEmpty)
+    }
+
+    // MARK: What is kept, and for how long
+
+    func testRecentEntriesGoAfterAWeekAndPinnedOnesStay() {
+        let s = seeded()
+        XCTAssertFalse(s.dropExpired(now: Date().addingTimeInterval(ClipRules.unpinnedLife - 60)))
+        XCTAssertEqual(s.items.count, 5)
+        XCTAssertTrue(s.dropExpired(now: Date().addingTimeInterval(ClipRules.unpinnedLife + 60)))
+        XCTAssertEqual(texts(s), ["a", "b", "c"])
+        XCTAssertEqual(texts(store()), ["a", "b", "c"])
+    }
+
+    func testAnEntryUnpinnedAfterALongTimeGetsItsWeek() throws {
+        try #"[{"text":"old pin","pinned":true,"date":700000000}]"#.data(using: .utf8)!.write(to: file)
+        let s = store()
+        s.togglePin(0)
+        XCTAssertFalse(s.dropExpired())
+        XCTAssertEqual(texts(store()), ["old pin"])
+    }
+
+    func testRecentEntriesStayOutOfBackupsAndPinnedOnesDoNot() throws {
+        let s = seeded()
+        let recent = dir.appendingPathComponent("clipboard-recent.json")
+        for _ in 0..<2 {                                    // and again after the file is replaced
+            XCTAssertEqual(try recent.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+            XCTAssertNotEqual(try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+            s.add("another")
+        }
+        let saved = try String(contentsOf: file, encoding: .utf8)
+        XCTAssertFalse(saved.contains("another"))
+        XCTAssertFalse(saved.contains("recent-new"))
+    }
+
+    func testAnEarlierVersionsRecentEntriesMoveOutOfTheBackedUpFile() throws {
+        let legacy = #"[{"text":"pin","pinned":true,"date":720000000},{"text":"old copy","pinned":false,"date":719000000}]"#
+        try legacy.data(using: .utf8)!.write(to: file)
+        XCTAssertEqual(texts(store()), ["pin", "old copy"])
+        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("old copy"))
+        XCTAssertEqual(texts(store()), ["pin", "old copy"])
     }
 
     // MARK: Localization

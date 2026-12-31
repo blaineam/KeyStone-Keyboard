@@ -210,7 +210,9 @@ enum ClipEditResult: Equatable { case saved, unchanged, empty, tooLong, missing 
 final class ClipboardStore {
     static let maxLength = 4000
     private(set) var items: [ClipItem] = []
+    /// Pinned entries. The rest are in `recentURL`, which stays out of device backups.
     private let url: URL
+    private let recentURL: URL
     private var lastChangeCount = -1
     /// Pass a file URL in tests; the keyboard keeps its history in its own Application Support folder.
     init(fileURL: URL? = nil) {
@@ -219,27 +221,51 @@ final class ClipboardStore {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             url = dir.appendingPathComponent("clipboard.json")
         }
+        recentURL = url.deletingLastPathComponent().appendingPathComponent("clipboard-recent.json")
         // Files written before this version decode unchanged: the item format is the same and the pinned order is the array order.
-        items = (try? JSONDecoder().decode([ClipItem].self, from: Data(contentsOf: url))) ?? []
+        // They hold recent entries too, which move to their own file here.
+        // A copy saved before copies had a time limit gets a full week from now, so nothing goes on the day of the update.
+        let first = Self.read(url).map { $0.pinned ? $0 : ClipItem(text: $0.text) }, recent = Self.read(recentURL)
+        items = first + recent.filter { r in !first.contains { $0.text == r.text } }
         groupPinnedFirst()
+        if !dropExpired(), first.contains(where: { !$0.pinned }) { save() }
+    }
+    private static func read(_ url: URL) -> [ClipItem] { (try? JSONDecoder().decode([ClipItem].self, from: Data(contentsOf: url))) ?? [] }
+    /// Removes recent entries past their time. True when something went (and the files were written).
+    @discardableResult
+    func dropExpired(now: Date = Date()) -> Bool {
+        let kept = items.filter { !ClipRules.expired(date: $0.date, pinned: $0.pinned, now: now) }
+        guard kept.count != items.count else { return false }
+        items = kept
+        save()
+        return true
     }
     /// True when the pasteboard changed since we last read it. Reading the count never triggers the paste prompt.
     var hasUnseenChange: Bool { ProStore.cachedPro && UIPasteboard.general.changeCount != lastChangeCount }
-    private func save() { try? JSONEncoder().encode(items).write(to: url, options: .atomic) }
+    private func save() {
+        // Recent entries first: if this stops halfway, an entry is in both files and is read once, never in neither.
+        try? JSONEncoder().encode(items.filter { !$0.pinned }).write(to: recentURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        var recent = recentURL, values = URLResourceValues()
+        values.isExcludedFromBackup = true          // set again each time: an atomic write makes a new file
+        try? recent.setResourceValues(values)
+        try? JSONEncoder().encode(items.filter(\.pinned)).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
 
     /// Pinned entries always come first, each group keeping its relative order.
     private func groupPinnedFirst() { items = items.filter { $0.pinned } + items.filter { !$0.pinned } }
     /// Number of pinned entries; they occupy rows 0..<pinnedCount.
     var pinnedCount: Int { items.prefix { $0.pinned }.count }
 
-    /// Reads the pasteboard when it changed. Needs Full Access. Skips items apps mark as concealed (password managers).
+    /// Reads the pasteboard when it changed. Needs Full Access. Skips items apps mark as concealed (password managers) and
+    /// anything that looks like a password or a sign-in code.
     func capture() {
         guard ProStore.cachedPro else { return }
+        dropExpired()
         let pb = UIPasteboard.general
         guard pb.changeCount != lastChangeCount else { return }
         lastChangeCount = pb.changeCount
         guard pb.hasStrings, !pb.types.contains("org.nspasteboard.ConcealedType"), let s = pb.string?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !s.isEmpty, s.count <= Self.maxLength else { return }
+              !s.isEmpty, s.count <= Self.maxLength, !ClipRules.looksSecret(s) else { return }
         add(s)
     }
     func add(_ s: String) {
@@ -258,6 +284,7 @@ final class ClipboardStore {
         guard items.indices.contains(i) else { return }
         var item = items.remove(at: i)
         item.pinned.toggle()
+        if !item.pinned { item.date = Date() }       // its week starts now, however long it was pinned
         items.insert(item, at: item.pinned ? 0 : pinnedCount)
         save()
     }
