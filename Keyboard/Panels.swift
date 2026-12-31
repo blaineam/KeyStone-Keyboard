@@ -449,6 +449,14 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
     private let hold = UILongPressGestureRecognizer(), pull = UIPanGestureRecognizer()
     private var landed = CGPoint.zero
     private var edgeScroll: CADisplayLink?
+    /// Where the list is scrolled to during a drag. Only the edge scrolling changes it: left to itself, UITableView scrolls to keep
+    /// its first visible row in place when that row moves, and the list jumps under the finger.
+    private var heldOffset: CGFloat = 0
+    func scrollViewDidScroll(_ s: UIScrollView) { if lift != nil, abs(table.contentOffset.y - heldOffset) > 0.5 { table.contentOffset.y = heldOffset } }
+    private var offsetLimits: ClosedRange<CGFloat> {
+        let inset = table.adjustedContentInset, lowest = -inset.top
+        return lowest...max(lowest, table.contentSize.height + inset.bottom - table.bounds.height)
+    }
     /// The width at the end of a row that belongs to its handle.
     static let handleWidth: CGFloat = 52
 
@@ -482,10 +490,13 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
     /// Picks up the entry under a point in this view.
     @discardableResult
     func beginDrag(at p: CGPoint) -> Bool {
-        guard lift == nil, rows.count > 1, let ip = table.indexPathForRow(at: convert(p, to: table)),
-              let cell = table.cellForRow(at: ip) as? ClipCell, rows.indices.contains(ip.row) else { return false }
+        guard lift == nil, rows.count > 1 else { return false }
+        // Stops the list where it is, or at its end if it was stretched past it.
+        heldOffset = min(max(table.contentOffset.y, offsetLimits.lowerBound), offsetLimits.upperBound)
+        table.setContentOffset(CGPoint(x: 0, y: heldOffset), animated: false)
+        guard let ip = table.indexPathForRow(at: convert(p, to: table)), rows.indices.contains(ip.row),
+              let cell = table.cellForRow(at: ip) as? ClipCell else { return false }
         table.setEditing(false, animated: false)            // closes a row whose swipe actions are open
-        table.setContentOffset(table.contentOffset, animated: false)
         let frame = convert(table.rectForRow(at: ip), from: table), item = rows[ip.row]
         let copy = LiftedClip(frame: frame)
         copy.card.set(text: item.text, pinned: item.pinned, movable: true)
@@ -561,6 +572,7 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
         lift?.row = b
         let item = rows.remove(at: a); rows.insert(item, at: b)
         table.performBatchUpdates { table.moveRow(at: IndexPath(row: a, section: 0), to: IndexPath(row: b, section: 0)) }
+        table.contentOffset.y = heldOffset
     }
     /// Scrolls the list while the finger rests near its top or bottom, faster the closer it is.
     @objc private func scrollAtEdge(_ link: CADisplayLink) {
@@ -571,11 +583,10 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
         // Only towards where the finger went, so picking up the first or last row on screen does not scroll by itself.
         if up > 0, l.finger < l.start - 8 { speed = -min(up / zone, 1) * 420 } else if down > 0, l.finger > l.start + 8 { speed = min(down / zone, 1) * 420 }
         guard speed != 0 else { return }
-        let inset = table.adjustedContentInset
-        let lowest = -inset.top, highest = max(lowest, table.contentSize.height + inset.bottom - table.bounds.height)
-        let y = min(max(table.contentOffset.y + speed * CGFloat(link.targetTimestamp - link.timestamp), lowest), highest)
-        guard y != table.contentOffset.y else { return }
-        table.contentOffset.y = y
+        let limits = offsetLimits
+        let y = min(max(heldOffset + speed * CGFloat(link.targetTimestamp - link.timestamp), limits.lowerBound), limits.upperBound)
+        guard y != heldOffset else { return }
+        heldOffset = y; table.contentOffset.y = y
         followFinger()
     }
 
