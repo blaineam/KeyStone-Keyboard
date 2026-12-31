@@ -222,8 +222,9 @@ final class KeyboardProbeTests: XCTestCase {
         sleep(4); shot("app-pro-sheet")
     }
 
-    /// The purchase sheet as a buyer sees it (price and buy button), for the in-app purchase review screenshot.
+    /// The open-source build's purchase sheet (price and buy button). The App Store build's pictures come from ReviewShotUITests.
     func testProSheetForReview() throws {
+        try XCTSkipIf(Bundle(for: KeyboardProbeTests.self).url(forResource: "KeyStoneSuite", withExtension: "storekit") != nil, "the Miller Suite build has another screen")
         let app = XCUIApplication(bundleIdentifier: "com.wemiller.keystone")
         app.launchArguments = ["-ksProTest", "free"]
         app.launch()

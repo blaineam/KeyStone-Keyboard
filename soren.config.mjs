@@ -43,7 +43,8 @@ export default {
     },
 
     // The Miller Suite project signs with the Suite entitlements and only uses CloudKit when they carry iCloud. A mismatch traps at
-    // launch on a real iPhone and nowhere else (1.0.3 build 74). Generates the project in a temp copy; needs only xcodegen.
+    // launch on a real iPhone and nowhere else (1.0.3 build 74). The open-source project and the keyboard have none of it. Generates
+    // both projects in temp copies; needs only xcodegen.
     'suite-entitlements': {
       type: 'cmd',
       cmd: 'sh',
@@ -52,8 +53,9 @@ export default {
       tags: ['regression'],
     },
 
-    // NOTE: UITests/ (KeyboardProbeTests, PaywallLayoutTests) drive the real keyboard through Settings and are capture and
-    // probe rigs with few assertions. They are not declared here because `soren run KeyStone` runs every declared suite.
+    // NOTE: the plans screen of the App Store build (SuiteTests, UITests/PaywallLayoutTests, ReviewShotUITests) needs the private Suite
+    // inputs: Tools/test-suite-app.sh. UITests/KeyboardProbeTests drives the real keyboard through Settings and is a capture and
+    // probe rig with few assertions. None of these are declared here because `soren run KeyStone` runs every declared suite.
     // The exception is ClipboardDragTests, which drags entries in the real keyboard and asserts the saved order. GitHub runs it on
     // every change to the keyboard (.github/workflows/keyboard.yml); Tools/test-clipboard-drag.sh runs the same thing by hand.
   },

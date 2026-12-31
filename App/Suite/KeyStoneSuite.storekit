@@ -1,0 +1,144 @@
+{
+  "identifier": "KSSUITE1",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "4.99",
+      "familyShareable": false,
+      "internalID": "6747000101",
+      "localizations": [
+        {
+          "description": "Themes, clipboard history, GIF search and developer symbols. One-time purchase.",
+          "displayName": "KeyStone Pro",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.wemiller.keystone.pro",
+      "referenceName": "KeyStone Pro",
+      "type": "NonConsumable"
+    },
+    {
+      "displayPrice": "800.00",
+      "familyShareable": false,
+      "internalID": "6747000102",
+      "localizations": [
+        {
+          "description": "Every app and every game, for good.",
+          "displayName": "Ultimate Lifetime",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "com.wemiller.keystone.suite.ultimate.lifetime",
+      "referenceName": "Ultimate Lifetime",
+      "type": "NonConsumable"
+    }
+  ],
+  "settings": {},
+  "subscriptionGroups": [
+    {
+      "id": "21000001",
+      "localizations": [],
+      "name": "Miller Suite",
+      "subscriptions": [
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "8.00",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "6747000103",
+          "localizations": [
+            {
+              "description": "Every app and every game",
+              "displayName": "Ultimate Monthly",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "com.wemiller.keystone.suite.ultimate.monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "Ultimate Monthly",
+          "subscriptionGroupID": "21000001",
+          "type": "RecurringSubscription",
+          "winbackOffers": []
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "80.00",
+          "familyShareable": false,
+          "groupNumber": 1,
+          "internalID": "6747000104",
+          "localizations": [
+            {
+              "description": "Every app and every game",
+              "displayName": "Ultimate Yearly",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "com.wemiller.keystone.suite.ultimate.yearly",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "Ultimate Yearly",
+          "subscriptionGroupID": "21000001",
+          "type": "RecurringSubscription",
+          "winbackOffers": [],
+          "introductoryOffer": {
+            "internalID": "6747000105",
+            "paymentMode": "free",
+            "subscriptionPeriod": "P1W"
+          }
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "6.00",
+          "familyShareable": false,
+          "groupNumber": 2,
+          "internalID": "6747000106",
+          "localizations": [
+            {
+              "description": "Every utility",
+              "displayName": "Miller Suite Monthly",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "com.wemiller.keystone.suite.suite.monthly",
+          "recurringSubscriptionPeriod": "P1M",
+          "referenceName": "Miller Suite Monthly",
+          "subscriptionGroupID": "21000001",
+          "type": "RecurringSubscription",
+          "winbackOffers": []
+        },
+        {
+          "adHocOffers": [],
+          "codeOffers": [],
+          "displayPrice": "60.00",
+          "familyShareable": false,
+          "groupNumber": 2,
+          "internalID": "6747000107",
+          "localizations": [
+            {
+              "description": "Every utility",
+              "displayName": "Miller Suite Yearly",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "com.wemiller.keystone.suite.suite.yearly",
+          "recurringSubscriptionPeriod": "P1Y",
+          "referenceName": "Miller Suite Yearly",
+          "subscriptionGroupID": "21000001",
+          "type": "RecurringSubscription",
+          "winbackOffers": [],
+          "introductoryOffer": {
+            "internalID": "6747000108",
+            "paymentMode": "free",
+            "subscriptionPeriod": "P1W"
+          }
+        }
+      ]
+    }
+  ],
+  "version": {
+    "major": 4,
+    "minor": 0
+  }
+}

@@ -8,7 +8,7 @@ settings:
     DEVELOPMENT_TEAM: 8ZVSPZYSVF
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "1.1.0"
-    CURRENT_PROJECT_VERSION: "77"
+    CURRENT_PROJECT_VERSION: "78"
     TARGETED_DEVICE_FAMILY: "1"
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
 packages:
@@ -17,7 +17,10 @@ targets:
   KeyStone:
     type: application
     platform: iOS
-    sources: [App]
+    sources:
+      - path: App
+        # The Miller Suite layer and its pictures belong to project.suite.yml only.
+        excludes: [Suite, KeyStoneSuite.entitlements, Info.plist]
     entitlements:
       path: App/KeyStone.entitlements
       properties:

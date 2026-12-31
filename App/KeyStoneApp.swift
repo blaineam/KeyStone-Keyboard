@@ -49,7 +49,7 @@ struct RootView: View {
         .onChange(of: showPro) { _, open in if open { PlansOffer.plansOpened() } }
         .sheet(isPresented: $showPro) {
             #if canImport(MillerSuite)
-            KeyStoneSuitePaywall()          // Suite build: own Pro plus the Suite and Ultimate plans
+            KeyStoneSuitePaywall()          // Suite build: Pro, Miller Suite and Ultimate
             #else
             ProSheet()
             #endif
@@ -151,6 +151,10 @@ struct SetupList: View {
         .onChange(of: phase) { _, p in
             guard p == .active else { return }
             refresh()
+            #if canImport(MillerSuite)
+            // A plan bought in another app meanwhile, or one that ended: the keyboard gets the answer from here.
+            Task { await KeyStoneSuite.shared.refresh() }
+            #endif
             // The keyboard was used today: that is the use the plans offer waits for. Never while someone is trying a key here.
             if enabled, !focused, let score, score.typedToday > 0, score.day == TypingScore.dayString(Date()) {
                 PlansOffer.finishedSomething()
@@ -172,6 +176,8 @@ struct SetupList: View {
     }
 }
 
+#if !canImport(MillerSuite)
+/// The purchase screen of the open-source build, which has one thing to sell. The Suite build shows App/Suite/KeyStonePaywall.swift.
 struct ProSheet: View {
     @Environment(ProStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -180,7 +186,7 @@ struct ProSheet: View {
             List {
                 Section {
                     feature("paintpalette", "Themes", "Eight built-in themes, design your own with live preview, and translucent keys.")
-                    feature("doc.on.clipboard", "Clipboard history", "Everything you copy, searchable and pinnable, on your device.")
+                    feature("doc.on.clipboard", "Clipboard history", "Your last 30 copies, to pin, edit and reorder. They stay on your device.")
                     feature("photo.on.rectangle", "GIF search", "Find and share GIFs without leaving the keyboard.")
                     feature("curlybraces", "Developer symbols", "A symbols page and tab key for code.")
                 } footer: {
@@ -200,7 +206,7 @@ struct ProSheet: View {
                     if let m = store.message { Text(m).font(.footnote).foregroundStyle(.secondary) }
                 }
                 Section {
-                    Text("Everything paid is completely optional, and the free keyboard stays free either way. Pro is also included free with Miller Suite and Ultimate subscriptions. Buying Pro, or subscribing, helps fund new features and the fixes every new device and OS update needs. KeyStone is one person maintaining 24+ apps in spare time, and your support is appreciated if you find it useful.")
+                    Text(SupportNote.text)
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section {
@@ -220,7 +226,7 @@ struct ProSheet: View {
         }
     }
 }
-
+#endif
 
 /// The "Try it" field: a plain text view that also accepts a pasted GIF or image, so the keyboard's GIF copy can be tried here.
 final class GifTextView: UITextView {
