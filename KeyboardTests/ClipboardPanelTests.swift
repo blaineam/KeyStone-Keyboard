@@ -22,13 +22,13 @@ final class ClipboardPanelTests: XCTestCase {
     private var file: URL { dir.appendingPathComponent("clipboard.json") }
     private var saved: [String] { ClipboardStore(fileURL: file).items.map { ($0.pinned ? "*" : "") + $0.text } }
 
-    private func open(pinned: [String], recent: [String]) {
+    private func open(pinned: [String], recent: [String], height: CGFloat = 420) {
         for t in recent.reversed() { store.add(t) }
         for t in pinned.reversed() { store.add(t); store.togglePin(store.items.firstIndex { $0.text == t }!) }
         window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         window.rootViewController = UIViewController(); window.isHidden = false
         panel = ClipboardPanel(store: store, hasFullAccess: true)
-        panel.frame = CGRect(x: 0, y: 400, width: 402, height: 420)
+        panel.frame = CGRect(x: 0, y: 400, width: 402, height: height)
         window.addSubview(panel)
         panel.layoutIfNeeded(); panel.table.layoutIfNeeded()
     }
@@ -78,6 +78,18 @@ final class ClipboardPanelTests: XCTestCase {
         open(pinned: ["a", "b"], recent: ["c", "d"])
         drag(0, to: 3)
         XCTAssertEqual(saved, ["*b", "*a", "c", "d"])
+    }
+
+    /// At the keyboard's real height the list is a little longer than the panel. Moving its first entry must not scroll it.
+    func testMovingTheFirstEntryDownDoesNotScrollTheList() {
+        open(pinned: ["a", "b", "c"], recent: ["d"], height: 266)
+        XCTAssertGreaterThan(panel.table.contentSize.height, panel.table.bounds.height, "the list has to be scrollable for this to mean anything")
+        let offset = panel.table.contentOffset.y, first = centre(0).y, second = centre(1).y
+        XCTAssertTrue(panel.beginDrag(at: centre(0)))
+        for step in 0...10 { panel.moveDrag(to: first + (second + 14 - first) * CGFloat(step) / 10); panel.table.layoutIfNeeded() }
+        XCTAssertEqual(panel.table.contentOffset.y, offset, accuracy: 0.5)
+        panel.endDrag()
+        XCTAssertEqual(saved, ["*b", "*a", "*c", "d"])
     }
 
     /// Entries differ in height (one or two lines). Moving past a taller one must not make them swap back and forth.

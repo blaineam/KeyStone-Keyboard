@@ -208,7 +208,7 @@ final class ClipboardStoreTests: XCTestCase {
     func testClipboardStringsAreTranslatedInAllNineLanguages() throws {
         let bundle = Bundle(for: ClipboardStoreTests.self)
         let keys = ["Swipe left on individual entries to pin, edit, or delete them.",
-                    "Drag an entry by its handle, or touch and hold it, to change the order.", "Move Up", "Move Down",
+                    "Drag an entry by its handle to change the order.", "Move Up", "Move Down",
                     "Edit", "Edit Clip", "Save", "Cancel", "A clip can't be empty."]
         for lang in ["en", "de", "es", "fr", "it", "ja", "ko", "pt-BR", "zh-Hans"] {
             let path = try XCTUnwrap(bundle.path(forResource: lang, ofType: "lproj"), "missing \(lang)")

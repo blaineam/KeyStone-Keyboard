@@ -347,7 +347,8 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
         table.rowHeight = UITableView.automaticDimension; table.estimatedRowHeight = 52
         table.contentInset = UIEdgeInsets(top: 2, left: 0, bottom: 8, right: 0)
         table.register(ClipCell.self, forCellReuseIdentifier: "c")
-        // UITableView's own drag and drop never starts inside a keyboard extension: the touch falls through to the scroll view.
+        // UITableView's own drag and drop does not work inside a keyboard extension: it asks for the item, the session never begins and
+        // the touch goes on to scroll the list. The same table in an app window drags fine (seen on iOS 26.5).
         // These two gestures do the moving instead. Holding an entry picks it up; its handle picks it up as soon as it moves.
         hold.minimumPressDuration = 0.35; hold.delegate = self
         hold.addTarget(self, action: #selector(dragged(_:))); table.addGestureRecognizer(hold)
@@ -386,7 +387,7 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
         guard !rows.isEmpty else { table.tableHeaderView = nil; return }
         var lines = [clipText("KeyStone keeps your last 30 copies on this device only."),
                      clipText("Swipe left on individual entries to pin, edit, or delete them.")]
-        if rows.count > 1 { lines.append(clipText("Drag an entry by its handle, or touch and hold it, to change the order.")) }
+        if rows.count > 1 { lines.append(clipText("Drag an entry by its handle to change the order.")) }
         hint.text = lines.joined(separator: "\n")
         let width = table.bounds.width > 0 ? table.bounds.width : bounds.width
         let size = hint.sizeThatFits(CGSize(width: max(width - 48, 100), height: .greatestFiniteMagnitude))
@@ -448,6 +449,14 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
     private let hold = UILongPressGestureRecognizer(), pull = UIPanGestureRecognizer()
     private var landed = CGPoint.zero
     private var edgeScroll: CADisplayLink?
+    /// Where the list is scrolled to during a drag. Only the edge scrolling changes it: left to itself, UITableView scrolls to keep
+    /// its first visible row in place when that row moves, and the list jumps under the finger.
+    private var heldOffset: CGFloat = 0
+    func scrollViewDidScroll(_ s: UIScrollView) { if lift != nil, abs(table.contentOffset.y - heldOffset) > 0.5 { table.contentOffset.y = heldOffset } }
+    private var offsetLimits: ClosedRange<CGFloat> {
+        let inset = table.adjustedContentInset, lowest = -inset.top
+        return lowest...max(lowest, table.contentSize.height + inset.bottom - table.bounds.height)
+    }
     /// The width at the end of a row that belongs to its handle.
     static let handleWidth: CGFloat = 52
 
@@ -481,10 +490,13 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
     /// Picks up the entry under a point in this view.
     @discardableResult
     func beginDrag(at p: CGPoint) -> Bool {
-        guard lift == nil, rows.count > 1, let ip = table.indexPathForRow(at: convert(p, to: table)),
-              let cell = table.cellForRow(at: ip) as? ClipCell, rows.indices.contains(ip.row) else { return false }
+        guard lift == nil, rows.count > 1 else { return false }
+        // Stops the list where it is, or at its end if it was stretched past it.
+        heldOffset = min(max(table.contentOffset.y, offsetLimits.lowerBound), offsetLimits.upperBound)
+        table.setContentOffset(CGPoint(x: 0, y: heldOffset), animated: false)
+        guard let ip = table.indexPathForRow(at: convert(p, to: table)), rows.indices.contains(ip.row),
+              let cell = table.cellForRow(at: ip) as? ClipCell else { return false }
         table.setEditing(false, animated: false)            // closes a row whose swipe actions are open
-        table.setContentOffset(table.contentOffset, animated: false)
         let frame = convert(table.rectForRow(at: ip), from: table), item = rows[ip.row]
         let copy = LiftedClip(frame: frame)
         copy.card.set(text: item.text, pinned: item.pinned, movable: true)
@@ -560,20 +572,21 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
         lift?.row = b
         let item = rows.remove(at: a); rows.insert(item, at: b)
         table.performBatchUpdates { table.moveRow(at: IndexPath(row: a, section: 0), to: IndexPath(row: b, section: 0)) }
+        table.contentOffset.y = heldOffset
     }
     /// Scrolls the list while the finger rests near its top or bottom, faster the closer it is.
     @objc private func scrollAtEdge(_ link: CADisplayLink) {
         guard let l = lift else { return }
-        let zone: CGFloat = 36, up = table.frame.minY + zone - l.finger, down = l.finger - (table.frame.maxY - zone)
+        // Narrow, because only a few entries show at once and a drop on the last of them must not set the list moving.
+        let zone: CGFloat = 24, up = table.frame.minY + zone - l.finger, down = l.finger - (table.frame.maxY - zone)
         var speed: CGFloat = 0                              // points per second
         // Only towards where the finger went, so picking up the first or last row on screen does not scroll by itself.
         if up > 0, l.finger < l.start - 8 { speed = -min(up / zone, 1) * 420 } else if down > 0, l.finger > l.start + 8 { speed = min(down / zone, 1) * 420 }
         guard speed != 0 else { return }
-        let inset = table.adjustedContentInset
-        let lowest = -inset.top, highest = max(lowest, table.contentSize.height + inset.bottom - table.bounds.height)
-        let y = min(max(table.contentOffset.y + speed * CGFloat(link.targetTimestamp - link.timestamp), lowest), highest)
-        guard y != table.contentOffset.y else { return }
-        table.contentOffset.y = y
+        let limits = offsetLimits
+        let y = min(max(heldOffset + speed * CGFloat(link.targetTimestamp - link.timestamp), limits.lowerBound), limits.upperBound)
+        guard y != heldOffset else { return }
+        heldOffset = y; table.contentOffset.y = y
         followFinger()
     }
 
