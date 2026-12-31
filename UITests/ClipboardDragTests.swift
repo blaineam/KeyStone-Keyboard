@@ -171,6 +171,7 @@ final class ClipboardDragTests: XCTestCase {
         let entries = pinned.map { Entry(text: $0, pinned: true, date: 720_000_000) } + recent.map { Entry(text: $0, pinned: false, date: 720_000_000) }
         let url = try clipboardFile()
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: recentFile(url))          // what an earlier test left
         try JSONEncoder().encode(entries).write(to: url)
         app.terminate(); showKeyboard(); openPanel()
         XCTAssertTrue(row((pinned + recent)[0]).waitForExistence(timeout: 5), "the seeded entries are not showing")
@@ -194,7 +195,14 @@ final class ClipboardDragTests: XCTestCase {
         }
         throw Missing(description: "the keyboard has no container yet")
     }
-    private func savedOrder() throws -> [Entry] { try JSONDecoder().decode([Entry].self, from: Data(contentsOf: clipboardFile())) }
+    /// Recent entries are kept beside the pinned ones, in a file of their own.
+    private func recentFile(_ pinned: URL) -> URL { pinned.deletingLastPathComponent().appendingPathComponent("clipboard-recent.json") }
+    /// What the keyboard has saved, pinned entries first. Before it first saves, the recent entries are still in the one file.
+    private func savedOrder() throws -> [Entry] {
+        let url = try clipboardFile()
+        let recent = (try? Data(contentsOf: recentFile(url))).map { try? JSONDecoder().decode([Entry].self, from: $0) } ?? nil
+        return try JSONDecoder().decode([Entry].self, from: Data(contentsOf: url)) + (recent ?? [])
+    }
     private func expectOrder(pinned: [String], recent: [String], file: StaticString = #filePath, line: UInt = #line) {
         let saved = (try? savedOrder()) ?? []
         print("PROBE saved: \(saved.map { ($0.pinned ? "*" : "") + $0.text })")
