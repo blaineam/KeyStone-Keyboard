@@ -1,0 +1,31 @@
+name: tmp-clip-look
+on:
+  push: { branches: [tmp/clip-look] }
+permissions: { contents: read }
+concurrency: { group: look, cancel-in-progress: true }
+jobs:
+  look:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - run: brew install xcodegen
+      - env: { OUT: "${{ runner.temp }}/out" }
+        run: mkdir -p "$OUT" && Tools/test-clipboard-drag.sh
+      - if: always()
+        run: |
+          cd "$RUNNER_TEMP/out" && xcrun xcresulttool export attachments --path clipboard-drag.xcresult --output-path shots >/dev/null
+          python3 - <<'P'
+          import json,subprocess,base64
+          for t in json.load(open('shots/manifest.json')):
+              n=t['testIdentifier'].split('/')[-1]
+              for a in t['attachments']:
+                  h=a['suggestedHumanReadableName'].split('_')[0]
+                  if h in('edge-scrolled','mid-drag','no-keyboard') or 'swiped'==h or (h in('before-drag','after-drag') and ('PinnedEntryDown' in n or 'PinsIt' in n)):
+                      subprocess.run(['sips','-s','format','jpeg','-s','formatOptions','60','-Z','900','shots/'+a['exportedFileName'],'--out','/tmp/x.jpg'],stdout=subprocess.DEVNULL)
+                      b=base64.b64encode(open('/tmp/x.jpg','rb').read()).decode()
+                      print('IMG-BEGIN',n.replace('()',''),h)
+                      for i in range(0,len(b),2000): print(b[i:i+2000])
+                      print('IMG-END')
+          P

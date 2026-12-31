@@ -54,6 +54,7 @@ final class ClipboardDragTests: XCTestCase {
 
     func testDraggingARecentEntryAmongThePinnedOnesPinsItThere() throws {
         try openClipboard(pinned: ["alpha", "bravo"], recent: ["charlie", "delta"])
+        shotSoon(after: 2.6); shotSoon(after: 3.4)
         drag("charlie", above: "bravo")
         expectOrder(pinned: ["alpha", "charlie", "bravo"], recent: ["delta"])
     }
@@ -202,5 +203,16 @@ final class ClipboardDragTests: XCTestCase {
         XCTAssertEqual(saved.filter { !$0.pinned }.map(\.text), recent, "recent order", file: file, line: line)
         let shown = (pinned + recent).map { row($0).frame.midY }
         XCTAssertEqual(shown, shown.sorted(), "the list shows another order than it saved", file: file, line: line)
+    }
+}
+
+/// TEMPORARY: a picture while the finger is still down.
+@MainActor
+extension ClipboardDragTests {
+    func shotSoon(after s: Double) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + s) {
+            let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = "mid-drag"; a.lifetime = .keepAlways
+            DispatchQueue.main.async { self.add(a) }
+        }
     }
 }
