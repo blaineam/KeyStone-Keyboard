@@ -59,7 +59,7 @@ jobs:
       - name: Drop build output from the upload
         if: ${{ !cancelled() }}
         run: |
-          rm -rf "$RUNNER_TEMP"/out/*/dd
+          rm -rf "$RUNNER_TEMP"/out/*/dd "$RUNNER_TEMP"/out/*/dd-prime
       - name: Core package tests
         if: ${{ !cancelled() }}
         run: |
