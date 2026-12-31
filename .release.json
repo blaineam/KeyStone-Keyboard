@@ -1,0 +1,15 @@
+{
+  "versions": [{"file": "project.yml", "match": "MARKETING_VERSION: \"([\\d.]+)\""}],
+  "workflows": ["apple-release.yml"],
+  "stages": "pipeline",
+  "apple": {
+    "bundleId": "com.wemiller.keystone",
+    "platforms": ["IOS"],
+    "builder": "github",
+    "project": "KeyStone.xcodeproj",
+    "scheme": "KeyStone",
+    "suite": true,
+    "prepare": "KLIPY_APP_KEY=\"${PREPARE_SECRET:-${KLIPY_APP_KEY:-}}\" Tools/generate-klipy.sh; Tools/gen-suite-project.sh",
+    "githubRelease": true
+  }
+}
