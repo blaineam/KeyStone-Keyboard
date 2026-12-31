@@ -35,7 +35,7 @@ jobs:
       - run: brew install xcodegen
       - name: Drag clipboard entries in the real keyboard
         env: { OUT: "${{ runner.temp }}/out" }
-        run: mkdir -p "$OUT" && Tools/test-clipboard-drag.sh
+        run: Tools/test-clipboard-drag.sh
       - name: Screenshots
         if: always()
         run: xcrun xcresulttool export attachments --path "$RUNNER_TEMP/out/clipboard-drag.xcresult" --output-path "$RUNNER_TEMP/out/shots"
