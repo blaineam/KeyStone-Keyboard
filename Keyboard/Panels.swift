@@ -598,8 +598,6 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
 /// One clip as a rounded card: its text, a pin when it is pinned, and the handle that drags it.
 final class ClipCard: UIView {
     private let label = UILabel(), pin = UIImageView(image: UIImage(systemName: "pin.fill")), handle = UIImageView(image: UIImage(systemName: "line.3.horizontal"))
-    var pinShows: Bool { !pin.isHidden }
-    var handleShows: Bool { !handle.isHidden }
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = UIColor.label.withAlphaComponent(0.08); layer.cornerRadius = 10

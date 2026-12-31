@@ -161,7 +161,7 @@ final class ClipboardStoreTests: XCTestCase {
     }
 
     func testMoveRejectsRowsOutsideTheList() {
-        let s = seeded(), before = texts(seeded())
+        let s = seeded(), before = texts(s)
         XCTAssertFalse(s.move(from: 0, to: 9)); XCTAssertFalse(s.move(from: -1, to: 0)); XCTAssertFalse(s.move(from: 9, to: 0))
         XCTAssertEqual(texts(s), before)
     }
