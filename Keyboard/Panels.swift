@@ -386,7 +386,7 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
         guard !rows.isEmpty else { table.tableHeaderView = nil; return }
         var lines = [clipText("KeyStone keeps your last 30 copies on this device only."),
                      clipText("Swipe left on individual entries to pin, edit, or delete them.")]
-        if rows.count > 1 { lines.append(clipText("Drag an entry by its handle, or touch and hold it, to change the order.")) }
+        if rows.count > 1 { lines.append(clipText("Drag an entry by its handle to change the order.")) }
         hint.text = lines.joined(separator: "\n")
         let width = table.bounds.width > 0 ? table.bounds.width : bounds.width
         let size = hint.sizeThatFits(CGSize(width: max(width - 48, 100), height: .greatestFiniteMagnitude))
@@ -564,7 +564,8 @@ final class ClipboardPanel: UIView, UITableViewDataSource, UITableViewDelegate, 
     /// Scrolls the list while the finger rests near its top or bottom, faster the closer it is.
     @objc private func scrollAtEdge(_ link: CADisplayLink) {
         guard let l = lift else { return }
-        let zone: CGFloat = 36, up = table.frame.minY + zone - l.finger, down = l.finger - (table.frame.maxY - zone)
+        // Narrow, because only a few entries show at once and a drop on the last of them must not set the list moving.
+        let zone: CGFloat = 24, up = table.frame.minY + zone - l.finger, down = l.finger - (table.frame.maxY - zone)
         var speed: CGFloat = 0                              // points per second
         // Only towards where the finger went, so picking up the first or last row on screen does not scroll by itself.
         if up > 0, l.finger < l.start - 8 { speed = -min(up / zone, 1) * 420 } else if down > 0, l.finger > l.start + 8 { speed = min(down / zone, 1) * 420 }
