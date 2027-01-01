@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 # The one version of the package this app was written and tested against: blaineam/ark at this commit, folder MillerSuite.
 # The sum is over its Swift files and string catalog, so a copy counts as well as a checkout. Move both together.
-PACKAGE_COMMIT=509b98de5b1749081ad9b46d47b4c30c074ee0a9
+PACKAGE_COMMIT=83c054b7d2e47a4b03a3d2505ac0de498fe6a555
 PACKAGE_SUM=f2dc6295f26304fa6160e76d6c2538c95a4bb480f9e8b4b0b5cb6d9abdb16e18
 for v in MILLER_SUITE_PATH MILLER_SUITE_REGISTRY MILLER_SUITE_ROOT_CERT; do
   eval "val=\${$v:-}"; [ -n "$val" ] || { echo "set $v (see project.suite.yml)" >&2; exit 1; }
