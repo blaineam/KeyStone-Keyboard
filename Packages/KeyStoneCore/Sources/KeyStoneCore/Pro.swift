@@ -68,15 +68,19 @@ public final class ProStore {
 
     // MARK: Developer override (builds installed straight from Xcode only; App Store and TestFlight builds never have it)
 
-    /// True for Debug builds and for installs with no App Store or TestFlight receipt.
+    /// True for Debug builds and for builds signed for development: those carry a provisioning profile, and App Store and
+    /// TestFlight builds don't. A missing receipt says nothing: the keyboard looks for one in its own container, where
+    /// iOS doesn't have to put it, and Pro would be open to everyone there. Without proof of a development build this is false.
     public nonisolated static let canTestOverride: Bool = {
         #if DEBUG
         return true
         #else
-        guard let url = Bundle.main.appStoreReceiptURL else { return true }
-        return !FileManager.default.fileExists(atPath: url.path)
+        return isDevelopmentInstall(Bundle.main.bundleURL)
         #endif
     }()
+    nonisolated static func isDevelopmentInstall(_ bundle: URL) -> Bool {
+        FileManager.default.fileExists(atPath: bundle.appendingPathComponent("embedded.mobileprovision").path)
+    }
     /// Debug and test tools (touch diagnostics, typing log, the Pro test switch) stay hidden until switched on by tapping the
     /// version line in the app seven times, and can never be switched on in an App Store or TestFlight build.
     public nonisolated static var devTools: Bool { canTestOverride && SharedFlags.get("devTools") }

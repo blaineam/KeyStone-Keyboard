@@ -558,3 +558,14 @@ private func realEmoji() throws -> EmojiIndex {
         #expect(now < 0.035, "word error rate \(now)")
     }
 }
+
+@Suite struct DevelopmentInstallTests {
+    @Test func onlyAProvisioningProfileProvesOne() throws {
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent("bundle-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        #expect(!ProStore.isDevelopmentInstall(bundle))     // no receipt either, as in the keyboard: still not proof
+        try Data().write(to: bundle.appendingPathComponent("embedded.mobileprovision"))
+        #expect(ProStore.isDevelopmentInstall(bundle))
+    }
+}
