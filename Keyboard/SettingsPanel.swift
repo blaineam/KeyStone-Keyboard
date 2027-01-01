@@ -193,8 +193,8 @@ final class SettingsPanel: UIView {
         ind.text = "GIFs are provided by KLIPY. KeyStone is independently developed and is not affiliated with or endorsed by KLIPY."
         content.addArrangedSubview(pad(ind))
         let fa = UILabel(); fa.font = .systemFont(ofSize: 13); fa.textColor = .secondaryLabel; fa.numberOfLines = 0
-        fa.text = hasFullAccess ? "Full Access is on. It is used only for haptics, GIF search and sending GIFs. What you type never leaves your device."
-                                : "Full Access is off. Typing, swipe, autocorrect and emoji work fully on device. Turn it on in Settings › General › Keyboard › Keyboards › KeyStone for haptics and GIFs."
+        fa.text = hasFullAccess ? "Full Access is on. It is used only for haptics, clipboard history, GIF search and sending GIFs. What you type never leaves your device."
+                                : "Full Access is off. Typing, swipe, autocorrect and emoji work fully on device. Turn it on in Settings › General › Keyboard › Keyboards › KeyStone for haptics, clipboard history and GIFs."
         content.addArrangedSubview(pad(fa))
         header("Learning")
         let reset = UIButton(type: .system); reset.setTitle("Forget everything learned", for: .normal); reset.contentHorizontalAlignment = .leading
