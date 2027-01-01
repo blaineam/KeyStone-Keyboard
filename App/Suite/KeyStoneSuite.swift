@@ -99,6 +99,13 @@ final class KeyStoneSuite {
         let ultimate = await access.current?.tier == .ultimate
         tier = covered ? (ultimate ? .ultimate : .suite) : nil
         // Only the Suite half. The own purchase is ProStore's own business and is never lowered from here.
-        ProStore.shared.applySuite(covered: covered)
+        let current = await access.current
+        ProStore.shared.applySuite(covered: covered, plan: current.map { Self.plan($0) } ?? SuitePlan())
+    }
+
+    /// The end is passed on only when Apple's signed renewal answer says that the plan stops there; without that answer it stays open.
+    private static func plan(_ e: SuiteEntitlement) -> SuitePlan {
+        SuitePlan(product: e.sourceBundleID == KeyStoneSuiteConfig.bundleID ? e.productID : nil,
+                  until: e.isLifetime || e.willAutoRenew || e.renewalJWS == nil ? nil : e.accessEndsAt)
     }
 }

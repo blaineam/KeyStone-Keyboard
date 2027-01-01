@@ -420,6 +420,29 @@ private func realEmoji() throws -> EmojiIndex {
 }
 
 /// The typing model measured with simulated taps (see TypingSimulator), so a change that makes typing worse fails here.
+@Suite struct SuitePlanTests {
+    let end = Date(timeIntervalSince1970: 1_800_000_000)
+    @Test func aPlanThatWontRenewCountsUntilItsEnd() {
+        let plan = SuitePlan(until: end)
+        #expect(plan.counts(at: end.addingTimeInterval(-1)))
+        #expect(!plan.counts(at: end))
+    }
+    @Test func withoutAKnownEndItKeepsCounting() {
+        #expect(SuitePlan().counts(at: .distantFuture))
+        #expect(SuitePlan(product: "x").counts(at: .distantFuture))
+    }
+    @Test func onlyAConfirmedEndFromTheAppStoreTakesItBack() {
+        #expect(SuitePlan.answer(subscribed: true, ended: false, endConfirmed: false) == true)
+        #expect(SuitePlan.answer(subscribed: false, ended: true, endConfirmed: true) == false)
+        #expect(SuitePlan.answer(subscribed: false, ended: true, endConfirmed: false) == nil)    // offline: the renewal may not have arrived
+        #expect(SuitePlan.answer(subscribed: false, ended: false, endConfirmed: true) == nil)    // still trying to collect the payment
+    }
+    @Test func itSurvivesStorage() throws {
+        let plan = SuitePlan(product: "x", until: end)
+        #expect(try JSONDecoder().decode(SuitePlan.self, from: JSONEncoder().encode(plan)) == plan)
+    }
+}
+
 @Suite struct TypingModelTests {
     static let resources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Keyboard/Resources")

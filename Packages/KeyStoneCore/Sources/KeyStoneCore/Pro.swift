@@ -16,6 +16,8 @@ public enum ProCatalog {
     /// the same shared keychain group the keyboard already reads, so the keyboard never has to verify or join the Suite group itself.
     public static let suiteKey = "suiteCovers"
     public static let suiteCacheKey = "keystone.pro.suite.cached"
+    /// What the app knew about that plan's end (`SuitePlan`, as JSON), so the keyboard can see it without the app being opened.
+    public static let suitePlanKey = "suitePlan"
     public static let bundleID = "com.wemiller.keystone"
 }
 
@@ -31,6 +33,25 @@ public struct ProGrants: Equatable, Sendable {
     /// Reads the stored flags; `nil` means "never stored" and falls back to `fallback`.
     public static func load(own: Bool?, suite: Bool?, fallbackOwn: Bool, fallbackSuite: Bool) -> ProGrants {
         ProGrants(own: own ?? fallbackOwn, suite: suite ?? fallbackSuite)
+    }
+}
+
+/// The plan behind the Suite half, as far as the keyboard needs it to notice its end. Written by the app next to the yes itself.
+public struct SuitePlan: Codable, Equatable, Sendable {
+    /// The App Store product, when the plan was bought in KeyStone: then the keyboard can ask StoreKit about it.
+    public var product: String?
+    /// The day access ends, set only when Apple's signed answer says that the plan won't renew.
+    public var until: Date?
+    public init(product: String? = nil, until: Date? = nil) { self.product = product; self.until = until }
+
+    /// Whether the app's stored yes still counts. A plan that renews, or one without a known end, keeps counting: a renewal can't be
+    /// seen while offline, so a passed date alone proves nothing.
+    public func counts(at now: Date) -> Bool { until.map { now < $0 } ?? true }
+
+    /// What the App Store last said about the subscription. `nil` where the answer isn't final, and nothing may change.
+    public static func answer(subscribed: Bool, ended: Bool, endConfirmed: Bool) -> Bool? {
+        if subscribed { return true }
+        return ended && endConfirmed ? false : nil
     }
 }
 
@@ -55,9 +76,17 @@ public final class ProStore {
     private nonisolated(unsafe) static var grants: ProGrants = loadStored()
     private nonisolated static func loadStored() -> ProGrants {
         ProGrants.load(own: SharedFlags.getData(ProCatalog.sharedKey).map { $0.first == 1 },
-                       suite: SharedFlags.getData(ProCatalog.suiteKey).map { $0.first == 1 },
+                       suite: storedSuite(),
                        fallbackOwn: UserDefaults.standard.bool(forKey: ProCatalog.cacheKey),
                        fallbackSuite: UserDefaults.standard.bool(forKey: ProCatalog.suiteCacheKey))
+    }
+
+    private nonisolated static var suitePlan: SuitePlan {
+        SharedFlags.getData(ProCatalog.suitePlanKey).flatMap { try? JSONDecoder().decode(SuitePlan.self, from: $0) } ?? SuitePlan()
+    }
+    /// The app's stored answer about the Suite, taken back once the plan's known end has passed.
+    private nonisolated static func storedSuite() -> Bool? {
+        SharedFlags.getData(ProCatalog.suiteKey).map { $0.first == 1 && suitePlan.counts(at: Date()) }
     }
 
     /// Last known state, readable from anywhere without waiting for StoreKit.
@@ -129,7 +158,7 @@ public final class ProStore {
     /// the app shows up the next time the keyboard opens without waiting on this process's own StoreKit listener.
     public func syncFromShared() {
         let own = SharedFlags.getData(ProCatalog.sharedKey).map { $0.first == 1 }
-        let suite = SharedFlags.getData(ProCatalog.suiteKey).map { $0.first == 1 }
+        let suite = Self.storedSuite()
         guard own != nil || suite != nil else { return }
         Self.grants = ProGrants(own: own ?? Self.grants.own, suite: suite ?? Self.grants.suite)
         let effective = Self.cachedPro
@@ -147,6 +176,11 @@ public final class ProStore {
         else if await isRevoked() { apply(false) }
         // Otherwise StoreKit simply has not answered yet (offline, still syncing, an extension that started a moment ago):
         // that is not evidence of a refund, so whatever was unlocked stays unlocked.
+        if let covered = await suiteAnswer() {
+            var plan = Self.suitePlan
+            if covered, plan.until != nil { plan.until = nil; Self.store(plan) }       // it was going to end, and renews after all
+            setSuite(covered)
+        }
         if product == nil { product = try? await Product.products(for: [ProCatalog.productID]).first }
     }
 
@@ -154,6 +188,16 @@ public final class ProStore {
     private func isRevoked() async -> Bool {
         if case .verified(let t)? = await Transaction.latest(for: ProCatalog.productID) { return t.revocationDate != nil }
         return false
+    }
+
+    /// What StoreKit says about the Suite plan bought in KeyStone, or nil when there is none or no final answer.
+    private func suiteAnswer() async -> Bool? {
+        guard let product = Self.suitePlan.product, case .verified(let t)? = await Transaction.latest(for: product) else { return nil }
+        if t.revocationDate != nil { return false }
+        guard t.expirationDate != nil, let status = await t.subscriptionStatus, case .verified(let renewal) = status.renewalInfo else { return nil }
+        return SuitePlan.answer(subscribed: status.state == .subscribed || status.state == .inGracePeriod,
+                                ended: status.state == .expired || status.state == .revoked,
+                                endConfirmed: renewal.expirationReason != nil || !renewal.willAutoRenew)
     }
 
     public func buy() async {
@@ -188,7 +232,15 @@ public final class ProStore {
 
     /// Called by the app's Miller Suite layer with whether a verified Suite or Ultimate subscription covers KeyStone. Only the Suite
     /// half changes; a purchase of Pro itself is untouched either way. The keyboard reads it from the shared keychain.
-    public func applySuite(covered: Bool) {
+    /// `plan` goes with it, so the keyboard notices the end by itself.
+    public func applySuite(covered: Bool, plan: SuitePlan = SuitePlan()) {
+        if covered { Self.store(plan) }
+        setSuite(covered)
+    }
+    private nonisolated static func store(_ plan: SuitePlan) {
+        if let data = try? JSONEncoder().encode(plan) { SharedFlags.setDataAsync(ProCatalog.suitePlanKey, data) }
+    }
+    private func setSuite(_ covered: Bool) {
         UserDefaults.standard.set(covered, forKey: ProCatalog.suiteCacheKey)
         Self.grants = Self.grants.settingSuite(covered)
         SharedFlags.setAsync(ProCatalog.suiteKey, covered)
