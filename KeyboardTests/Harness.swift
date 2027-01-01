@@ -29,6 +29,7 @@ final class FakeProxy: NSObject, UITextDocumentProxy {
     var keyboardAppearance: UIKeyboardAppearance = .default
     var returnKeyType: UIReturnKeyType = .default
     var isSecureTextEntry = false
+    var textContentType: UITextContentType! = nil
 }
 
 final class TestKeyboard: KeyboardViewController {

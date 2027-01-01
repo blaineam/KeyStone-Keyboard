@@ -4,7 +4,11 @@ import KeyStoneCore
 
 enum Page { case letters, numbers, symbols, developer }
 enum ShiftState { case off, once, caps }
-enum KeyKind: Equatable { case char(String), shift, delete, page(Page), space, returnKey, globe, emoji, tab }
+enum KeyKind: Equatable {
+    case char(String), shift, delete, page(Page), space, returnKey, globe, emoji, tab
+    /// For the event log, which never says which letter it was.
+    var name: String { if case .char = self { return "char" }; return "\(self)" }
+}
 
 struct KeySpec {
     var kind: KeyKind
@@ -263,7 +267,10 @@ enum Diag {
     private static var lastTick = ProcessInfo.processInfo.systemUptime
     private static var watchdog: Timer?
     /// A 50 ms timer on the main thread: when it fires late, the main thread was busy.
-    static func resumeWatchdog() { lastTick = ProcessInfo.processInfo.systemUptime }
+    static func resumeWatchdog() {
+        lastTick = ProcessInfo.processInfo.systemUptime
+        logging = ProStore.devTools; if !logging { lock.lock(); ring.removeAll(); lock.unlock() }
+    }
     static func startWatchdog() {
         guard watchdog == nil else { return }
         lastTick = ProcessInfo.processInfo.systemUptime
@@ -272,12 +279,16 @@ enum Diag {
             if gap < 3 { record("mainStall", gap * 1000) }       // a longer gap means the keyboard was suspended, not busy
         }
     }
-    // A ring of the most recent events, copyable from Settings, so a missed key can be traced to what happened to it.
+    // A ring of the most recent events, copyable from Settings, so a missed key can be traced to what happened to it. Kept only while
+    // the developer tools are on, and never with a key's letter or any text.
+    static var logging = ProStore.devTools
     private static var ring: [String] = []
     private static let origin = ProcessInfo.processInfo.systemUptime
-    static func log(_ s: String) {
+    static func log(_ s: @autoclosure () -> String) {
+        guard logging else { return }
         let t = Int((ProcessInfo.processInfo.systemUptime - origin) * 1000)
-        lock.lock(); ring.append("\(t) \(s)"); if ring.count > 400 { ring.removeFirst(100) }; lock.unlock()
+        let line = "\(t) \(s())"
+        lock.lock(); ring.append(line); if ring.count > 400 { ring.removeFirst(100) }; lock.unlock()
     }
     static var logText: String { lock.lock(); defer { lock.unlock() }; return ring.joined(separator: "\n") }
     static func reset() {
@@ -451,14 +462,14 @@ final class KeyGrid: UIView {
             guard var key = keyAt(p) else { Diag.log("began nokey"); return }
             let first = key
             if let (nb, nearness) = ambiguousNeighbour(of: key, at: p), delegate?.gridPrefersNeighbour(touched: key.text, neighbour: nb.text, nearness: nearness) == true {
-                Diag.bump("ctxPick"); Diag.log("context \(key.text)->\(nb.text)"); key = nb
+                Diag.bump("ctxPick"); Diag.log("context pick"); key = nb
             }
             var snappedDown = false
             if key === first, let (nb, d) = verticalNeighbour(of: key, at: p), delegate?.gridPrefersVertical(touched: key.text, neighbour: nb.text, borderDistance: d) == true {
-                Diag.bump("rowPick"); Diag.log("row \(key.text)->\(nb.text)")
+                Diag.bump("rowPick"); Diag.log("row pick")
                 snappedDown = key.text.first?.isNumber == true; key = nb
             }
-            Diag.log("down \(key.text.isEmpty ? "\(key.spec.kind)" : key.text) late=\(late)ms")
+            Diag.log("down \(key.spec.kind.name) late=\(late)ms")
             if case .char = key.spec.kind { Diag.offset(dx: (p.x - key.frame.midX) / max(key.frame.width, 1), dy: (p.y - key.frame.midY) / max(rowH, 1)) }
             let track = Track(key: key, at: p, time: time); track.snappedDown = snappedDown; tracks[t] = track
             key.pressed = true
@@ -618,7 +629,7 @@ final class KeyGrid: UIView {
         do {
             guard let track = tracks.removeValue(forKey: t) else { return }
             Diag.bump("cancelled")
-            Diag.log("CANCELLED \(track.key.text)")
+            Diag.log("CANCELLED \(track.key.spec.kind.name)")
             track.longPress?.cancel(); track.repeater?.cancel(); track.key.pressed = false; track.hover?.pressed = false
             if track.mode == .cursor { endCursor() }
             // iOS cancelled the touch (a system gesture or a stall). The finger meant to type, so still type.
@@ -634,7 +645,7 @@ final class KeyGrid: UIView {
         default:
             let t0 = ProcessInfo.processInfo.systemUptime
             Diag.bump("typed")
-            Diag.log("tap \(k.text.isEmpty ? "\(k.spec.kind)" : k.text)")
+            Diag.log("tap \(k.spec.kind.name)")
             tapPoint = (track.path.count > 1 && hypot(track.path.last!.x - track.start.x, track.path.last!.y - track.start.y) > k.frame.width ? track.path.last : track.start).map(unitPoint)
             // A tap on the lower edge of a digit that was given to the letter under it counts as a tap at the top edge of that letter.
             if track.snappedDown, var tp = tapPoint { tp.y = max(tp.y, 0.1); tapPoint = tp }

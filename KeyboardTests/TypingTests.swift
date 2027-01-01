@@ -379,3 +379,44 @@ final class NumberRowTouchTests: KeyboardTestCase {
         XCTAssertEqual(text, "5mins 10pts ")
     }
 }
+
+/// What the keyboard keeps from a field: learned words, undo steps and the event log.
+final class KeptFromFieldsTests: KeyboardTestCase {
+    private var learned: [String: Int] { kb.engine?.user.counts ?? [:] }
+
+    func testAnOrdinaryFieldTeachesWords() {
+        type("zorblax ")
+        XCTAssertEqual(learned["zorblax"], 1)
+    }
+    func testAFieldWithoutAutocorrectionTeachesNothing() {
+        kb.fake.autocorrectionType = .no
+        type("zorblax "); type("zorblax "); tap("return")
+        XCTAssertNil(learned["zorblax"])
+        XCTAssertNil(kb.engine?.user.pairs["zorblax"])
+    }
+    func testAPasswordOrCodeFieldTeachesNothingAndLeavesNothingToUndo() {
+        type("before ")
+        for content in [UITextContentType.password, .newPassword, .oneTimeCode, .creditCardNumber] {
+            kb.fake.textContentType = content
+            let start = text
+            type("zorblax ")
+            XCTAssertNil(learned["zorblax"], content.rawValue)
+            kb.undo()
+            XCTAssertEqual(text, start + "zorblax ", content.rawValue)
+        }
+        kb.fake.textContentType = nil
+        kb.redo()
+        XCTAssertFalse(text.hasSuffix("zorblax zorblax zorblax zorblax zorblax "))
+    }
+    func testTheEventLogIsOffUnlessDeveloperToolsAreOnAndNeverNamesALetter() {
+        let before = Diag.logging; defer { Diag.logging = before; Diag.reset() }
+        Diag.reset(); Diag.logging = false
+        type("quiz ")
+        XCTAssertEqual(Diag.logText, "")
+        Diag.logging = true
+        type("quiz ")
+        XCTAssertTrue(Diag.logText.contains("tap char"))
+        XCTAssertTrue(Diag.logText.contains("tap space"))
+        for letter in ["q", "u", "i", "z"] { XCTAssertFalse(Diag.logText.contains("tap \(letter)\n"), letter); XCTAssertFalse(Diag.logText.contains("down \(letter) "), letter) }
+    }
+}

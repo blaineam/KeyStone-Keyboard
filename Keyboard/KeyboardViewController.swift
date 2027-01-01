@@ -283,8 +283,19 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     /// What the host field wants. Number, decimal and phone pads get a pad; URL, email and Twitter fields get their own bottom row.
     private var fieldType: UIKeyboardType { proxy.keyboardType ?? .default }
     private var isNumericPad: Bool { [.numberPad, .decimalPad, .phonePad, .asciiCapableNumberPad].contains(fieldType) }
+    /// A password, code or card field, also while the app shows what is typed in it. Undo keeps nothing from it.
+    private var isSecretField: Bool {
+        if proxy.isSecureTextEntry == true { return true }
+        guard let content = proxy.textContentType.flatMap({ $0 }) else { return false }
+        return [.password, .newPassword, .oneTimeCode, .creditCardNumber, .creditCardSecurityCode, .creditCardExpiration,
+                .creditCardExpirationMonth, .creditCardExpirationYear].contains(content)
+    }
     /// Fields where words are not prose: no autocorrect, suggestions, learning or swipe typing.
-    private var isPlainField: Bool { isNumericPad || fieldType == .URL || fieldType == .emailAddress || proxy.isSecureTextEntry == true }
+    private var isPlainField: Bool {
+        isNumericPad || fieldType == .URL || fieldType == .emailAddress || isSecretField || proxy.textContentType.flatMap({ $0 }) == .username
+    }
+    /// Apps turn autocorrection off where words are not the person's own prose, such as a password they show in clear text.
+    private var learnsHere: Bool { !isPlainField && proxy.autocorrectionType != .no }
 
     private func numericRows() -> [(CGFloat, [KeyView])] {
         let u: CGFloat = 10.0 / 3
@@ -553,7 +564,7 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     private func previousWord(before token: String) -> String? { SuggestionEngine.context(before: textBefore(token)).previous }
     /// Records a word the keyboard wrote for the user (a correction, a pick from the bar, a swipe).
     private func observe(_ word: String, before: String) {
-        guard let engine, !isPlainField else { return }
+        guard let engine, learnsHere else { return }
         engineLock.lock(); engine.observe(word: word, before: before, byHand: false); engineLock.unlock()
         learnedSinceSave += 1
         if learnedSinceSave >= 20 { saveLearning() }
@@ -619,7 +630,7 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
             let n = min(12, min(host.count, self.tail.count))
             guard n > 0 else { return }
             if host.suffix(n) != self.tail.suffix(n) {
-                Diag.bump("hostMismatch"); Diag.log("HOST DIFFERS local=\"\(self.tail.suffix(n))\" host=\"\(host.suffix(n))\"")
+                Diag.bump("hostMismatch"); Diag.log("HOST DIFFERS in the last \(n)ch")
                 self.tail = host; self.tailValid = true            // trust the host from here
             }
         }
@@ -637,9 +648,13 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
 
     // MARK: Editing primitives (all edits go through here so undo/redo sees them)
 
+    /// Remembers an edit for undo. A password or code field is left out, and edits from before it no longer fit what is there.
+    private func record(_ op: EditOp, coalesce: Bool = false) {
+        if isSecretField { history.clear() } else { history.record(op, coalesce: coalesce) }
+    }
     func insert(_ s: String, coalesce: Bool = false) {
         ins(s)
-        history.record(EditOp(inserted: s), coalesce: coalesce)
+        record(EditOp(inserted: s), coalesce: coalesce)
     }
     func replaceBeforeCursor(_ old: String, with new: String) {
         // Only the part that differs is edited: fewer round trips to the host, so fast typing stays in step.
@@ -648,7 +663,7 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         while p < o.count, p < n.count, o[p] == n[p] { p += 1 }
         for _ in 0..<(o.count - p) { del() }
         if p < n.count { ins(String(n[p...])) }
-        history.record(EditOp(removed: old, inserted: new))
+        record(EditOp(removed: old, inserted: new))
     }
     private func apply(_ op: EditOp) {
         for _ in 0..<op.removed.count { del() }
@@ -708,7 +723,7 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
     }
     private func learnCurrentToken() {
         let token = currentToken()
-        guard let engine, !isPlainField, !token.isEmpty, !token.hasPrefix(":") else { return }
+        guard let engine, learnsHere, !token.isEmpty, !token.hasPrefix(":") else { return }
         let before = textBefore(token)
         engineLock.lock(); engine.observe(word: token, before: before, byHand: true); engineLock.unlock(); learnedSinceSave += 1
         if learnedSinceSave >= 20 { saveLearning() }
@@ -794,7 +809,7 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         let token = currentToken()
         switch s.kind {
         case .typed:
-            if pendingToken == token, let fix = pendingResult.autocorrect {     // choosing what was typed over a correction teaches it
+            if learnsHere, pendingToken == token, let fix = pendingResult.autocorrect {     // choosing what was typed over a correction teaches it
                 engineLock.lock(); engine?.user.reject(typed: token, replacement: fix); engineLock.unlock()
             }
             learnCurrentToken(); lastAutocorrect = nil
@@ -803,7 +818,7 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         case .word, .correction:
             let before = textBefore(token)
             replaceBeforeCursor(token, with: s.text + " "); lastAutocorrect = nil
-            if s.kind == .correction { engineLock.lock(); engine?.user.accept(typed: token, replacement: s.text); engineLock.unlock() }
+            if s.kind == .correction, learnsHere { engineLock.lock(); engine?.user.accept(typed: token, replacement: s.text); engineLock.unlock() }
             observe(s.text, before: before)
         case .emoji:
             replaceBeforeCursor(token, with: s.text + " "); lastAutocorrect = nil; remember(emoji: s.text)
@@ -830,15 +845,15 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
             tokenEdited = true; lastAutocorrect = nil; return
         }
         lastAutocorrect = nil
-        if let sel = selected, !sel.isEmpty { del(invalidate: true); history.record(EditOp(removed: sel)); return }
+        if let sel = selected, !sel.isEmpty { del(invalidate: true); record(EditOp(removed: sel)); return }
         guard let last = before.last else { del(); return }
         if settings.developerPage, page == .developer, PairedInsertion.backspace(before: before, after: proxy.documentContextAfterInput ?? "") != nil {
             moveCursor( 1); del(); del()
-            history.record(EditOp(removed: String(last) + (proxy.documentContextAfterInput?.first.map(String.init) ?? "")))
+            record(EditOp(removed: String(last) + (proxy.documentContextAfterInput?.first.map(String.init) ?? "")))
             return
         }
         del()
-        history.record(EditOp(removed: String(last)), coalesce: true)
+        record(EditOp(removed: String(last)), coalesce: true)
     }
 
     // MARK: KeyGridDelegate
@@ -900,7 +915,7 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         while let c = chars.last, !c.isWhitespace { chars.removeLast(); n += 1 }
         let removed = String(before.suffix(n))
         for _ in 0..<max(n, 1) { del() }
-        if !removed.isEmpty { history.record(EditOp(removed: removed)) }
+        if !removed.isEmpty { record(EditOp(removed: removed)) }
         refreshState()
     }
     func gridDeleteSentence() {
@@ -912,7 +927,7 @@ class KeyboardViewController: UIInputViewController, KeyGridDelegate {
         while let c = chars.last, !".!?\n".contains(c) { chars.removeLast(); n += 1 }   // back to the previous sentence end
         let removed = String(before.suffix(n))
         for _ in 0..<max(n, 1) { del() }
-        if !removed.isEmpty { history.record(EditOp(removed: removed)) }
+        if !removed.isEmpty { record(EditOp(removed: removed)) }
         refreshState()
     }
     private let cursorImpact = UIImpactFeedbackGenerator(style: .medium)
